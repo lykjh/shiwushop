@@ -23,24 +23,14 @@ spring:
     data:
       redis:
         namespace: shiwushop:session
-  rabbitmq:
-    connection-timeout: 3s
-    publisher-confirm-type: correlated
-    publisher-returns: true
-    template:
-      mandatory: true
-    listener:
-      simple:
-        default-requeue-rejected: false
-        concurrency: 1
-        max-concurrency: 1
-        prefetch: 1
-
+        repository-type: indexed
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
 mybatis-plus:
   mapper-locations: classpath*:/mapper/**/*.xml
 
 logging:
-  # noshade SDK 自带 logback.xml；显式使用 Boot 原配置，保留应用日志路径/滚动/MDC。
+  # 显式使用应用日志配置，避免依赖 JAR 的配置覆盖日志路径、滚动和 MDC。
   config: classpath:logback-spring.xml
   file:
     name: ${SHOP_LOG_FILE:./logs/shiwushop.log}
@@ -52,12 +42,15 @@ logging:
       max-history: 14
       total-size-cap: 1GB
 
-management:
-  health:
-    rabbit:
-      enabled: ${SHOP_SHIPMENT_RABBIT_ENABLED:false}
-
 shop:
+  account:
+    deletion-request-enabled: false
+  marketing:
+    enabled: ${SHOP_MARKETING_ENABLED:false}
+  member:
+    enabled: ${SHOP_MEMBER_ENABLED:false}
+    reward-start-at: ${SHOP_MEMBER_REWARD_START_AT:}
+    scan-delay-ms: ${SHOP_MEMBER_SCAN_DELAY_MS:60000}
   logging:
     method-enabled: ${SHOP_METHOD_LOG_ENABLED:false}
   search:
@@ -122,11 +115,9 @@ shop:
       ip-ua-requests-per-minute: 120
       ip-ua-failure-ratio: 0.5
   shipment:
-    rabbit-enabled: ${SHOP_SHIPMENT_RABBIT_ENABLED:false}
-    rabbit-publisher-enabled: ${SHOP_SHIPMENT_RABBIT_PUBLISHER_ENABLED:true}
-    rocket-enabled: ${SHOP_SHIPMENT_ROCKET_ENABLED:false}
+    rocket-enabled: ${SHOP_SHIPMENT_ROCKET_ENABLED:true}
     rocket-publisher-enabled: ${SHOP_SHIPMENT_ROCKET_PUBLISHER_ENABLED:true}
-    rocket-endpoints: ${SHOP_SHIPMENT_ROCKET_ENDPOINTS:}
+    rocket-name-server: ${SHOP_SHIPMENT_ROCKET_NAME_SERVER:localhost:29876}
     scan-delay-ms: 30000
     scan-budget-ms: ${SHOP_SHIPMENT_SCAN_BUDGET_MS:20000}
   privacy:
@@ -173,6 +164,7 @@ shop:
     entry-global-burst: 20
 
 server:
+  shutdown: graceful
   tomcat:
     max-swallow-size: 16MB
   servlet:
@@ -186,6 +178,14 @@ server:
         http-only: true
         same-site: lax
         secure: ${SHOP_SESSION_COOKIE_SECURE:false}
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db,redis
 ---
 spring:
   config:
@@ -196,3 +196,4 @@ spring:
       cluster:
         nodes: 127.0.0.1:7001,127.0.0.1:7002,127.0.0.1:7003,127.0.0.1:7004,127.0.0.1:7005,127.0.0.1:7006
         max-redirects: 3
+

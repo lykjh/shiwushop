@@ -5,7 +5,9 @@ import com.shiwushop.payment.service.BillDownloadGateway;
 import com.alipay.api.domain.AlipayDataDataserviceBillDownloadurlQueryModel;
 import com.alipay.api.request.AlipayDataDataserviceBillDownloadurlQueryRequest;
 import com.alipay.api.response.AlipayDataDataserviceBillDownloadurlQueryResponse;
+
 import java.time.LocalDate;
+
 import com.shiwushop.payment.service.RefundGateway;
 import com.alipay.api.AlipayApiException;
 import com.alipay.api.AlipayClient;
@@ -32,6 +34,7 @@ import com.alipay.api.response.AlipayTradeFastpayRefundQueryResponse;
 import com.shiwushop.common.BusinessException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.context.annotation.Fallback;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -47,10 +50,15 @@ import java.util.Map;
 import java.util.Set;
 
 @Component
+@Fallback
 public class SdkAlipayGateway implements AlipayGateway, RefundGateway, BillDownloadGateway {
+    /** 支付宝沙箱网关地址，用于识别配置的运行环境。 */
     private static final String SANDBOX_GATEWAY = "https://openapi-sandbox.dl.alipaydev.com/gateway.do";
+    /** 另一受支持的支付宝沙箱网关地址。 */
     private static final String SANDBOX_GATEWAY_ALT = "https://openapi.alipaydev.com/gateway.do";
+    /** 支付宝正式网关地址，用于识别配置的运行环境。 */
     private static final String PRODUCTION_GATEWAY = "https://openapi.alipay.com/gateway.do";
+    /** 支付网关配置允许使用的地址集合，包含受支持的沙箱与正式地址。 */
     private static final Set<String> OFFICIAL_GATEWAYS = Set.of(
             SANDBOX_GATEWAY, SANDBOX_GATEWAY_ALT, PRODUCTION_GATEWAY);
     private final String appId;
@@ -90,7 +98,8 @@ public class SdkAlipayGateway implements AlipayGateway, RefundGateway, BillDownl
     @Override
     public boolean configured() {
         if (appId.isEmpty() || sellerId.isEmpty() || publicKey.isEmpty()
-                || privateKeyPath.isEmpty() || notifyUrl.isEmpty()) return false;
+                || privateKeyPath.isEmpty() || notifyUrl.isEmpty())
+            return false;
         try {
             URI uri = URI.create(notifyUrl);
             Path keyPath = Path.of(privateKeyPath);
@@ -102,9 +111,18 @@ public class SdkAlipayGateway implements AlipayGateway, RefundGateway, BillDownl
         }
     }
 
-    @Override public String appId() { return appId; }
-    @Override public String sellerId() { return sellerId; }
-    @Override public String channel() {
+    @Override
+    public String appId() {
+        return appId;
+    }
+
+    @Override
+    public String sellerId() {
+        return sellerId;
+    }
+
+    @Override
+    public String channel() {
         return PRODUCTION_GATEWAY.equals(gatewayUrl) ? "ALIPAY" : "ALIPAY_SANDBOX";
     }
 
@@ -113,11 +131,14 @@ public class SdkAlipayGateway implements AlipayGateway, RefundGateway, BillDownl
     public String billDownloadUrl(LocalDate date) {
         try {
             AlipayDataDataserviceBillDownloadurlQueryModel model = new AlipayDataDataserviceBillDownloadurlQueryModel();
-            model.setBillType("trade"); model.setBillDate(date.toString()); model.setSecure("true");
+            model.setBillType("trade");
+            model.setBillDate(date.toString());
+            model.setSecure("true");
             AlipayDataDataserviceBillDownloadurlQueryRequest request = new AlipayDataDataserviceBillDownloadurlQueryRequest();
             request.setBizModel(model);
             AlipayDataDataserviceBillDownloadurlQueryResponse response = client().execute(request);
-            if (!response.isSuccess() || response.getBillDownloadUrl() == null || response.getBillDownloadUrl().isBlank())
+            if (!response.isSuccess() || response.getBillDownloadUrl() == null ||
+                    response.getBillDownloadUrl().isBlank())
                 throw new BusinessException(503, "支付宝账单暂不可取得");
             return response.getBillDownloadUrl();
         } catch (AlipayApiException e) {
@@ -130,7 +151,8 @@ public class SdkAlipayGateway implements AlipayGateway, RefundGateway, BillDownl
     public QrCode qrCode(String outTradeNo, BigDecimal amount, LocalDateTime expiresAt) {
         // 向下取整后再留一分钟余量，避免渠道二维码晚于本地订单到期。
         long validMinutes = Duration.between(LocalDateTime.now(businessClock), expiresAt).toMinutes() - 1;
-        if (validMinutes < 1) throw new BusinessException(409, "订单即将过期，请重新下单");
+        if (validMinutes < 1)
+            throw new BusinessException(409, "订单即将过期，请重新下单");
         try {
             AlipayTradePrecreateModel model = new AlipayTradePrecreateModel();
             model.setOutTradeNo(outTradeNo);
@@ -155,7 +177,8 @@ public class SdkAlipayGateway implements AlipayGateway, RefundGateway, BillDownl
     /** 使用支付宝 RSA2 公钥校验异步通知签名。 */
     @Override
     public boolean verify(Map<String, String> form) {
-        if (!configured() || !"RSA2".equals(form.get("sign_type"))) return false;
+        if (!configured() || !"RSA2".equals(form.get("sign_type")))
+            return false;
         try {
             return AlipaySignature.rsaCheckV1(form, publicKey, "UTF-8", "RSA2");
         } catch (AlipayApiException e) {
@@ -214,7 +237,8 @@ public class SdkAlipayGateway implements AlipayGateway, RefundGateway, BillDownl
             request.setBizModel(model);
             AlipayTradeCancelResponse response = client().execute(request);
             // 渠道要求重试时不能把“未找到交易”当成已经安全关闭。
-            if (!response.isSuccess() || !"N".equals(response.getRetryFlag())) return CancelResult.UNRESOLVED;
+            if (!response.isSuccess() || !"N".equals(response.getRetryFlag()))
+                return CancelResult.UNRESOLVED;
             if ("close".equals(response.getAction()) && outTradeNo.equals(response.getOutTradeNo())) {
                 return CancelResult.CLOSED;
             }
@@ -266,7 +290,8 @@ public class SdkAlipayGateway implements AlipayGateway, RefundGateway, BillDownl
 
     /** 延迟加载并复用 SDK 客户端；首次创建时读取私钥并设置连接和读取超时。 */
     private AlipayClient client() {
-        if (!configured()) throw new BusinessException(503, "支付渠道未配置");
+        if (!configured())
+            throw new BusinessException(503, "支付渠道未配置");
         if (client == null) {
             synchronized (this) {
                 if (client == null) {

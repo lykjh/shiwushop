@@ -1,72 +1,95 @@
 package com.shiwushop.trade.shipment;
 
 import org.junit.jupiter.api.Test;
+import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
+import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
+import org.apache.rocketmq.client.producer.DefaultMQProducer;
+import org.apache.rocketmq.common.message.MessageExt;
+import org.apache.rocketmq.spring.core.RocketMQTemplate;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
-import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.apache.rocketmq.client.apis.ClientServiceProvider;
-import org.apache.rocketmq.client.apis.producer.Producer;
-import org.apache.rocketmq.client.apis.producer.ProducerBuilder;
-import org.apache.rocketmq.client.apis.consumer.PushConsumer;
-import org.apache.rocketmq.client.apis.consumer.PushConsumerBuilder;
 
 class ShipmentRocketConfigTest {
     final ShipmentRocketConfig config = new ShipmentRocketConfig();
-    @Test void directStartupWithoutDeploymentPreflightFailsBeforeSdkCreation() {
-        try (var sdk=mockStatic(ClientServiceProvider.class)) {
-            new ApplicationContextRunner().withUserConfiguration(ShipmentRocketConfig.class)
-                    .withPropertyValues("shop.shipment.rocket-preflight-verified=false","shop.shipment.rocket-enabled=true","shop.shipment.rocket-endpoints=localhost:28081")
-                    .run(context -> {
-                        assertNotNull(context.getStartupFailure());
-                        assertTrue(context.getStartupFailure().getMessage().contains("未通过部署预检"));
-                    });
-            sdk.verifyNoInteractions();
-        }
-    }
-    @Test void rejectsMissingEndpointAndNameServer() {
-        for (String endpoint : new String[]{"", " ", "localhost:9876"})
-            assertThrows(IllegalArgumentException.class, () -> config.shipmentRocketClientConfiguration(endpoint, false, true, true, true));
-    }
-    @Test void rejectsDualPublishButAllowsDrainAndRollback() {
-        assertThrows(IllegalArgumentException.class, () -> config.shipmentRocketClientConfiguration("localhost:28081", true, true, true, true));
-        assertNotNull(config.shipmentRocketClientConfiguration("localhost:28081", true, false, true, true));
-        assertNotNull(config.shipmentRocketClientConfiguration("localhost:28081", true, true, false, true));
-    }
-    @Test void disabledContextDoesNotCreateSdk() {
+
+    @Test
+    void directStartupWithoutDeploymentPreflightFailsBeforeSdkCreation() {
         new ApplicationContextRunner().withUserConfiguration(ShipmentRocketConfig.class)
-                .run(context -> assertTrue(context.getBeansOfType(Producer.class).isEmpty()));
+                .withPropertyValues("shop.shipment.rocket-enabled=true", "shop.shipment.rocket-preflight-verified=false")
+                .run(context -> {
+                    assertNotNull(context.getStartupFailure());
+                    assertTrue(context.getStartupFailure().getMessage().contains("未通过部署预检"));
+                });
     }
-    @Test void contextClosesBothSdkResources() throws Exception {
-        var provider=mock(ClientServiceProvider.class);
-        var producer=mock(Producer.class);var consumer=mock(PushConsumer.class);
-        var producerBuilder=mock(ProducerBuilder.class,RETURNS_SELF);
-        var consumerBuilder=mock(PushConsumerBuilder.class,RETURNS_SELF);
-        when(provider.newProducerBuilder()).thenReturn(producerBuilder);
-        when(provider.newPushConsumerBuilder()).thenReturn(consumerBuilder);
-        when(producerBuilder.build()).thenReturn(producer);when(consumerBuilder.build()).thenReturn(consumer);
-        try(var service=mockStatic(ClientServiceProvider.class)) {
-            service.when(ClientServiceProvider::loadService).thenReturn(provider);
-            new ApplicationContextRunner().withUserConfiguration(ShipmentRocketConfig.class)
-                    .withBean(ShipmentConfirmConsumer.class,()->mock(ShipmentConfirmConsumer.class))
-                    .withPropertyValues("shop.shipment.rocket-preflight-verified=true","shop.shipment.rocket-enabled=true","shop.shipment.rocket-endpoints=localhost:28081")
-                    .run(context -> assertNull(context.getStartupFailure()));
+
+    @Test
+    void rejectsMissingNameServerAndGrpcEndpoint() {
+        for (String address : new String[]{"", " ", "localhost:28081"})
+            assertThrows(IllegalArgumentException.class, () -> config.shipmentRocketNameServer(address, true));
+        assertEquals("localhost:29876", config.shipmentRocketNameServer("localhost:29876", true));
+    }
+
+    @Test
+    void disabledContextDoesNotCreateSdk() {
+        new ApplicationContextRunner().withUserConfiguration(ShipmentRocketConfig.class)
+                .withPropertyValues("shop.shipment.rocket-enabled=false")
+                .run(context -> assertTrue(context.getBeansOfType(RocketMQTemplate.class).isEmpty()));
+    }
+
+    @Test
+    void templateOwnsProducerLifecycleAndUsesBoundedSend() throws Exception {
+        try (var producer = mockConstruction(DefaultMQProducer.class)) {
+            var template = config.shipmentRocketTemplate("localhost:29876");
+            assertEquals(RocketMQTemplate.class, template.getClass());
+            template.afterPropertiesSet();
+            template.destroy();
+            var instance = producer.constructed().getFirst();
+            verify(instance).setNamesrvAddr("localhost:29876");
+            verify(instance).setSendMsgTimeout(5000);
+            verify(instance).setRetryTimesWhenSendFailed(0);
+            verify(instance).start();
+            verify(instance).shutdown();
         }
-        verify(consumer).close();verify(producer).close();
     }
-    @Test void partialStartupFailureClosesProducer() throws Exception {
-        var provider=mock(ClientServiceProvider.class);var producer=mock(Producer.class);
-        var producerBuilder=mock(ProducerBuilder.class,RETURNS_SELF);
-        var consumerBuilder=mock(PushConsumerBuilder.class,RETURNS_SELF);
-        when(provider.newProducerBuilder()).thenReturn(producerBuilder);when(provider.newPushConsumerBuilder()).thenReturn(consumerBuilder);
-        when(producerBuilder.build()).thenReturn(producer);
-        when(consumerBuilder.build()).thenThrow(new org.apache.rocketmq.client.apis.ClientException("group unavailable"));
-        try(var service=mockStatic(ClientServiceProvider.class)) {
-            service.when(ClientServiceProvider::loadService).thenReturn(provider);
+
+    @Test
+    void consumerSubscribesAndBoundsRetries() throws Exception {
+        var listener = config.shipmentRocketListener(mock(ShipmentConfirmConsumer.class));
+        try (var construction = mockConstruction(DefaultMQPushConsumer.class)) {
+            var consumer = config.shipmentRocketConsumer("localhost:29876", listener);
+            verify(consumer).subscribe(ShipmentRocketConfig.TOPIC, ShipmentRocketConfig.TAG);
+            verify(consumer).setConsumeMessageBatchMaxSize(1);
+            verify(consumer).setMaxReconsumeTimes(15);
+            verify(consumer).registerMessageListener(listener);
+        }
+    }
+
+    @Test
+    void acknowledgementFollowsSuccessfulTransactionAndFailureRequestsRetry() {
+        var business = mock(ShipmentConfirmConsumer.class);
+        var listener = config.shipmentRocketListener(business);
+        var message = new MessageExt();
+        message.setBody("42".getBytes(StandardCharsets.UTF_8));
+        message.setMsgId("receipt-42");
+        assertEquals(ConsumeConcurrentlyStatus.CONSUME_SUCCESS, listener.consumeMessage(List.of(message), null));
+        verify(business).handle("42");
+        doThrow(new IllegalStateException("transaction rolled back")).when(business).handle("42");
+        assertEquals(ConsumeConcurrentlyStatus.RECONSUME_LATER, listener.consumeMessage(List.of(message), null));
+    }
+
+    @Test
+    void partialStartupFailureDestroysTemplateProducer() throws Exception {
+        try (var producers = mockConstruction(DefaultMQProducer.class);
+             var consumers = mockConstruction(DefaultMQPushConsumer.class, (mock, context) ->
+                     doThrow(new org.apache.rocketmq.client.exception.MQClientException("failed", null)).when(mock).start())) {
             new ApplicationContextRunner().withUserConfiguration(ShipmentRocketConfig.class)
-                    .withBean(ShipmentConfirmConsumer.class,()->mock(ShipmentConfirmConsumer.class))
-                    .withPropertyValues("shop.shipment.rocket-preflight-verified=true","shop.shipment.rocket-enabled=true","shop.shipment.rocket-endpoints=localhost:28081")
+                    .withBean(ShipmentConfirmConsumer.class, () -> mock(ShipmentConfirmConsumer.class))
+                    .withPropertyValues("shop.shipment.rocket-enabled=true", "shop.shipment.rocket-preflight-verified=true", "shop.shipment.rocket-name-server=localhost:29876")
                     .run(context -> assertNotNull(context.getStartupFailure()));
+            verify(producers.constructed().getFirst()).shutdown();
         }
-        verify(producer).close();
     }
 }

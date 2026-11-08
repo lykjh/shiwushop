@@ -6,6 +6,7 @@ if (-not (Test-Path -LiteralPath $builtJar)) { throw '先运行专项 verify 生
 if (Get-NetTCPConnection -LocalPort 28101,28102 -State Listen -ErrorAction SilentlyContinue) { throw '28101/28102 已占用，先核对已有测试进程' }
 & (Join-Path $PSScriptRoot 'start-local.ps1')
 New-Item -ItemType Directory -Force local-data/rocketmq-runtime | Out-Null
+New-Item -ItemType Directory -Force logs/rocketmq | Out-Null
 $jar = Join-Path $root 'local-data/rocketmq-runtime/app.jar'
 Copy-Item -LiteralPath $builtJar -Destination $jar
 foreach ($instance in 1,2) {
@@ -20,16 +21,17 @@ foreach ($instance in 1,2) {
         '--shop.sms.lookup-key-base64=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
         '--shop.search.url=http://127.0.0.1:29200','--shop.search.discovery-enabled=false','--shop.search.worker-enabled=false',
         '--shop.alipay.app-id=','--shop.alipay.seller-id=','--shop.alipay.private-key-path=','--shop.alipay.public-key=',
-        '--shop.shipment.rabbit-enabled=false','--shop.shipment.rocket-enabled=true',
-        '--shop.shipment.rocket-endpoints=localhost:28081','--shop.shipment.expiry-enabled=false',
+        '--shop.shipment.rocket-enabled=true',
+        '--shop.shipment.rocket-name-server=localhost:29876','--shop.shipment.expiry-enabled=false',
         '--shop.shipment.rocket-preflight-verified=true',
         '--shop.shipment.scan-delay-ms=30000','--shop.payment.expiry-scan-delay-ms=600000',
         '--shop.payment.refund-scan-delay-ms=600000','--shop.aftersale.timeout-scan-delay-ms=600000',
-        "--logging.file.name=$root/logs/rocketmq-migration-20261103/system-app-$instance.log")
-    $arguments | Set-Content "logs/rocketmq-migration-20261103/system-app-$instance-arguments.txt"
+        "--logging.file.name=$root/logs/rocketmq/system-app-$instance.log")
+    $arguments | Set-Content "logs/rocketmq/system-app-$instance-arguments.txt"
     $process = Start-Process -FilePath (Get-Command java).Source -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -PassThru `
-        -RedirectStandardOutput "$root/logs/rocketmq-migration-20261103/system-app-$instance-stdout.log" `
-        -RedirectStandardError "$root/logs/rocketmq-migration-20261103/system-app-$instance-stderr.log"
-    $process.Id | Set-Content "logs/rocketmq-migration-20261103/system-app-$instance.pid"
+        -RedirectStandardOutput "$root/logs/rocketmq/system-app-$instance-stdout.log" `
+        -RedirectStandardError "$root/logs/rocketmq/system-app-$instance-stderr.log"
+    $process.Id | Set-Content "logs/rocketmq/system-app-$instance.pid"
     Write-Output "本任务应用 instance=$instance PID=$($process.Id) port=$port"
 }
+

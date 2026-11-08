@@ -1,51 +1,75 @@
 package com.shiwushop.unit.commerce.shipment;
 
-import apache.rocketmq.v2.Code;
-import apache.rocketmq.v2.HeartbeatResponse;
-import com.shiwushop.trade.shipment.ShipmentRocketHealthIndicator;
-import org.apache.rocketmq.client.apis.consumer.PushConsumer;
-import org.apache.rocketmq.client.java.impl.ClientImpl;
-import org.apache.rocketmq.client.java.impl.ClientManager;
-import org.apache.rocketmq.client.java.rpc.RpcFuture;
+import com.shiwushop.trade.shipment.*;
+import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
+import org.apache.rocketmq.client.impl.consumer.DefaultMQPushConsumerImpl;
+import org.apache.rocketmq.client.impl.factory.MQClientInstance;
+import org.apache.rocketmq.client.impl.MQClientAPIImpl;
+import org.apache.rocketmq.common.ServiceState;
+import org.apache.rocketmq.common.message.MessageQueue;
+import org.apache.rocketmq.remoting.protocol.body.ConsumerConnection;
+import org.apache.rocketmq.remoting.protocol.body.Connection;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.health.contributor.Status;
-
-import java.util.concurrent.TimeUnit;
+import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class ShipmentRocketHealthTest {
-    final ClientImpl client=mock(ClientImpl.class,withSettings().extraInterfaces(PushConsumer.class));
-    final ClientManager manager=mock(ClientManager.class);
-    final RpcFuture<apache.rocketmq.v2.HeartbeatRequest,HeartbeatResponse> future=mock(RpcFuture.class);
-    final ShipmentRocketHealthIndicator health=new ShipmentRocketHealthIndicator((PushConsumer)client);
+    final DefaultMQPushConsumer consumer = mock(DefaultMQPushConsumer.class);
+    final DefaultMQPushConsumerImpl implementation = mock(DefaultMQPushConsumerImpl.class);
+    final MQClientInstance client = mock(MQClientInstance.class);
+    final MQClientAPIImpl api = mock(MQClientAPIImpl.class);
+    final ShipmentRocketHealthIndicator health = new ShipmentRocketHealthIndicator(consumer);
 
-    ShipmentRocketHealthTest() {
-        when(client.isRunning()).thenReturn(true);
-        when(client.getClientManager()).thenReturn(manager);
-        when(manager.heartbeat(any(),any(),eq(java.time.Duration.ofSeconds(3)))).thenReturn(future);
+    ShipmentRocketHealthTest() throws Exception {
+        when(consumer.getDefaultMQPushConsumerImpl()).thenReturn(implementation);
+        when(implementation.getServiceState()).thenReturn(ServiceState.RUNNING);
+        when(implementation.getmQClientFactory()).thenReturn(client);
+        when(consumer.fetchSubscribeMessageQueues(ShipmentRocketConfig.TOPIC)).thenReturn(
+                Set.of(new MessageQueue(ShipmentRocketConfig.TOPIC, "broker", 0)));
+        when(client.findBrokerAddressInPublish("broker")).thenReturn("localhost:29911");
+        when(client.getMQClientAPIImpl()).thenReturn(api);
+        when(client.getClientId()).thenReturn("consumer-id");
     }
-    @Test void protocolFailureIsDown() throws Exception {
-        when(future.get(3,TimeUnit.SECONDS)).thenReturn(HeartbeatResponse.newBuilder()
-                .setStatus(apache.rocketmq.v2.Status.newBuilder().setCode(Code.INTERNAL_ERROR)).build());
-        assertEquals(Status.DOWN,health.health().getStatus());
+
+    @Test
+    void missingConsumerRegistrationIsDown() throws Exception {
+        when(api.getConsumerConnectionList(anyString(), anyString(), eq(3000L))).thenReturn(new ConsumerConnection());
+        assertEquals(Status.DOWN, health.health().getStatus());
     }
-    @Test void networkFailureIsDown() throws Exception {
-        when(future.get(3,TimeUnit.SECONDS)).thenThrow(new java.util.concurrent.ExecutionException(new java.io.IOException("offline")));
-        assertEquals(Status.DOWN,health.health().getStatus());
+
+    @Test
+    void actualBrokerRegistrationIsUp() throws Exception {
+        var response = new ConsumerConnection();
+        var connection = new Connection();
+        connection.setClientId("consumer-id");
+        response.getConnectionSet().add(connection);
+        when(api.getConsumerConnectionList(anyString(), anyString(), eq(3000L))).thenReturn(response);
+        assertEquals(Status.UP, health.health().getStatus());
     }
-    @Test void stoppedSdkDoesNotSendHeartbeat() {
-        when(client.isRunning()).thenReturn(false);
-        when(client.state()).thenReturn(com.google.common.util.concurrent.Service.State.TERMINATED);
-        assertEquals(Status.DOWN,health.health().getStatus());
-        verifyNoInteractions(manager);
+
+    @Test
+    void networkFailureIsDown() throws Exception {
+        when(api.getConsumerConnectionList(anyString(), anyString(), eq(3000L))).thenThrow(
+                new org.apache.rocketmq.remoting.exception.RemotingConnectException("offline"));
+        assertEquals(Status.DOWN, health.health().getStatus());
     }
-    @Test void interruptionIsPreserved() throws Exception {
-        when(future.get(3,TimeUnit.SECONDS)).thenThrow(new InterruptedException());
+
+    @Test
+    void stoppedSdkDoesNotQueryBroker() {
+        when(implementation.getServiceState()).thenReturn(ServiceState.SHUTDOWN_ALREADY);
+        assertEquals(Status.DOWN, health.health().getStatus());
+        verifyNoInteractions(api);
+    }
+
+    @Test
+    void interruptionIsPreserved() throws Exception {
+        when(api.getConsumerConnectionList(anyString(), anyString(), eq(3000L))).thenThrow(new InterruptedException());
         try {
-            assertEquals(Status.DOWN,health.health().getStatus());
+            assertEquals(Status.DOWN, health.health().getStatus());
             assertTrue(Thread.currentThread().isInterrupted());
-        } finally {Thread.interrupted();}
+        } finally { Thread.interrupted(); }
     }
 }

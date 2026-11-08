@@ -1,8 +1,9 @@
 **/target/
 /.idea/
 /local-data/
-/logs/*.log*
-/logs/README.md
+/logs/
+/local-backups/
+/AGENTS.md
 /artifacts/
 /.env
 /.env.*

@@ -14,7 +14,7 @@ $cases=@(
     @{name='valid';timer='true';broker=86400;proxy=86400000;fail=$false},
     @{name='timer-disabled';timer='false';broker=86400;proxy=86400000;fail=$true},
     @{name='broker-too-short';timer='true';broker=82800;proxy=86400000;fail=$true},
-    @{name='proxy-too-short';timer='true';broker=86400;proxy=82800000;fail=$true},
+    @{name='proxy-not-on-template-path';timer='true';broker=86400;proxy=82800000;fail=$false},
     @{name='admin-error-zero-exit';timer='true';broker=86400;proxy=86400000;fail=$true;adminError=$true}
 )
 foreach($case in $cases) {
