@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequiredArgsConstructor
 public class UserCouponController {
+    /** 处理领券、兑换、平台补偿发券及优惠券到期。 */
     private final MarketingCouponService coupons;
 
     @PostMapping("/marketing/coupon-rules/{activityId}/claim")

@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/orders/{orderId}/items/{orderItemId}/review")
 @RequiredArgsConstructor
 public class ReviewController {
+    /** 处理买家评价和追评，以及评价举报、审核与退款后的评分调整。 */
     private final ReviewService reviews;
 
     /** 为本人订单中的指定订单项提交评价；评价资格和重复提交由评价服务校验。 */
@@ -27,7 +28,9 @@ public class ReviewController {
         return Result.success(new Created(reviews.create(SessionUser.requireId(http), orderId, orderItemId, request)));
     }
 
-    /** 新建评价成功后返回的评价 ID。 */
+    /** 新建评价成功后返回的评价 ID。
+     * @param id 商品评价 ID
+     */
     public record Created(
         /** 新建评价 ID。 */
         Long id

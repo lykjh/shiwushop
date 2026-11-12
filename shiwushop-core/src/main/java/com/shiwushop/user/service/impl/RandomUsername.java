@@ -9,6 +9,7 @@ import java.security.SecureRandom;
 class RandomUsername {
     /** 自动生成账号名允许使用的小写英文字母及数字字符集。 */
     private static final char[] ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789".toCharArray();
+    /** 为手机号首次注册生成随机用户名。 */
     private final SecureRandom random = new SecureRandom();
 
     /** 使用安全随机源生成固定长度账号，唯一性由数据库索引最终保证。 */

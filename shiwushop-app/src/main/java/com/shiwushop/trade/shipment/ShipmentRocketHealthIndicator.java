@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 @Component("shipmentRocket")
 @ConditionalOnProperty(name = "shop.shipment.rocket-enabled", havingValue = "true", matchIfMissing = true)
 public class ShipmentRocketHealthIndicator extends AbstractHealthIndicator {
+    /** 订阅物流事件并推送给消费回调的 RocketMQ 客户端。 */
     private final DefaultMQPushConsumer consumer;
 
     public ShipmentRocketHealthIndicator(DefaultMQPushConsumer consumer) {

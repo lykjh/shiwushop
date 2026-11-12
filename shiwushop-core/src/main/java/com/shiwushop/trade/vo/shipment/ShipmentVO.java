@@ -3,6 +3,18 @@ package com.shiwushop.trade.vo.shipment;
 import java.time.LocalDateTime;
 import java.util.List;
 
+/**
+ * @param shipmentId 运单或包裹 ID
+ * @param orderId 订单 ID
+ * @param status 发货包裹当前的状态
+ * @param carrierName 运单上的承运商名称
+ * @param trackingNo 承运商提供的物流单号
+ * @param shippedAt 订单包裹实际发货时间
+ * @param autoConfirmAt 包裹预定自动确认收货的时间
+ * @param confirmedAt 业务确认完成的时间
+ * @param confirmSource 确认收货的来源，例如买家操作或超时处理
+ * @param items 当前返回的明细列表
+ */
 public record ShipmentVO(
     /** 关联发货包裹 ID。 */
     Long shipmentId,
@@ -25,6 +37,10 @@ public record ShipmentVO(
     /** 当前对象的明细列表。 */
     List<Item> items
 ) {
+    /**
+     * @param orderItemId 订单明细项 ID
+     * @param quantity 当前订单项、发货项或商品操作的件数
+     */
     public record Item(
         /** 关联订单明细 ID。 */
         Long orderItemId,

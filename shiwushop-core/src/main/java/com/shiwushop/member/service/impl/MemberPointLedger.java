@@ -17,7 +17,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
 public class MemberPointLedger {
+    /** 持久化会员账户、等级历史、成长账本、积分批次和奖励任务。 */
     private final MemberMapper mapper;
+    /** 保存并追溯积分消费、返还、欠额和抵扣之间的分摊关系。 */
     private final MemberPointRedemptionMapper redemption;
 
     /** 账户锁下按欠额来源ID分配，旧的无来源欠额交人工核对。 */

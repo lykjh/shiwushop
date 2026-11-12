@@ -15,12 +15,19 @@ import java.nio.charset.StandardCharsets;
 @Service
 @RequiredArgsConstructor
 public class AccountProofService {
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess access;
+    /** 保存手机号密文和用于查找已绑定账号的摘要。 */
     private final PhoneBindingMapper bindings;
+    /** 加密和解密业务私密字段。 */
     private final PrivacyCipher privacy;
+    /** 计算手机号查找摘要并定位已绑定账号。 */
     private final PhoneLookup phones;
+    /** 保存短信验证码挑战、发码冷却和核验次数。 */
     private final SmsChallengeStore challenges;
+    /** 检查发码预算并向短信渠道发出验证码请求。 */
     private final SmsCodeDelivery delivery;
+    /** 以 BCrypt 保存密码哈希并校验提交的密码。 */
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder();
 
     public void sendCode(Long userId, String purpose, String remoteAddress) {

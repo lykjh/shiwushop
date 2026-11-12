@@ -8,6 +8,7 @@ import com.shiwushop.product.vo.brand.BrandVO;
 
 import java.util.List;
 
+/** 维护商品品牌并提供公开品牌查询。 */
 public interface BrandService {
     /** 管理员创建品牌，校验可选的品牌图片并写入搜索刷新事件。 */
     AdminBrandListVO create(BrandCreateDTO dto, Long adminId);

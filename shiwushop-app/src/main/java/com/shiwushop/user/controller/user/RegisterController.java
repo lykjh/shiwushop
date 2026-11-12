@@ -17,7 +17,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/users")
 @RequiredArgsConstructor
 public class RegisterController {
+    /** 会员注册与账号创建。 */
     private final RegisterService registerService;
+    /** 按账号、会话与共享出口的风险决定挑战或限制。 */
     private final AuthRiskLimiter authRiskLimiter;
 
     /**

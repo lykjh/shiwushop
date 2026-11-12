@@ -16,7 +16,9 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class AccountAccessImpl implements AccountAccess {
+    /** 持久化登录账号状态、密码哈希和会话鉴权版本。 */
     private final UserAccountMapper userAccountMapper;
+    /** 读取和更新账号状态、角色与会话鉴权版本的 Redis 缓存。 */
     private final AccountAuthCache authCache;
 
     /** 从鉴权状态缓存确认账号仍启用；缓存缺失或账号停用时要求重新登录。 */

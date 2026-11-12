@@ -2,6 +2,13 @@ package com.shiwushop.member.model;
 
 import java.time.LocalDateTime;
 
+/**
+ * @param id 会员权益任务 ID
+ * @param status 会员权益任务当前的状态
+ * @param eligibleAt 满足当前权益处理条件的最早时间
+ * @param nextAttemptAt 任务允许进行下一次尝试的时间
+ * @param claimUntil 本次任务认领租约的截止时间
+ */
 public record MemberTaskControl(
     /** 当前记录 ID。 */
     Long id,

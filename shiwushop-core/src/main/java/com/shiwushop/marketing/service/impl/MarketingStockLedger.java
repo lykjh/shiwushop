@@ -14,6 +14,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
 public class MarketingStockLedger {
+    /** 维护活动库存池余额及划转、占用与消耗流水。 */
     private final MarketingStockMapper mapper;
 
     public void reserve(long scope, long participation, int quantity, String key) {

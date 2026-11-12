@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "shop.marketing.enabled", havingValue = "true")
 public class MarketingActivityScheduler {
+    /** 管理营销活动草稿、审批、商家协议和启停状态。 */
     private final MarketingActivityService activities;
 
     @Scheduled(fixedDelay = 5000)

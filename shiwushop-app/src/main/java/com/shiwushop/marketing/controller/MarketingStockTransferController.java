@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @RequestMapping("/merchant/shops/{shopId}/marketing")
 public class MarketingStockTransferController {
+    /** 管理活动库存池和普通库存之间的划转。 */
     private final MarketingStockService stock;
 
     @PostMapping("/stock-pools/{activitySkuId}/transfers")

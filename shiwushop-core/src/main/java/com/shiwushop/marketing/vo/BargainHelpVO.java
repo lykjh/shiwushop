@@ -3,6 +3,15 @@ package com.shiwushop.marketing.vo;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
+/**
+ * @param bargainId 砍价单 ID
+ * @param stepNo 当前处理的步骤序号
+ * @param decreaseAmount 本次助力砍下的金额
+ * @param currentAmount 砍价单当前价格，单位为元
+ * @param helpCount 砍价单已接受的有效助力次数
+ * @param status 砍价单当前的状态
+ * @param purchaseExpiresAt 活动参与者允许完成下单的截止时间
+ */
 public record BargainHelpVO(
     /** 砍价实例 ID。 */
     long bargainId,

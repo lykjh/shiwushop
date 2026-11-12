@@ -21,10 +21,14 @@ import java.nio.file.Path;
 public class MediaReadServiceImpl implements MediaReadService {
     /** 可读取图片的大小上限，单位为字节（10 MiB）。 */
     private static final long MAX_BYTES = 10L * 1024 * 1024;
+    /** 保存上传媒体的归属、用途、可用状态和文件存储键。 */
     private final MediaAssetMapper assets;
+    /** 由业务模块判断媒体是否存在公开引用。 */
     private final PublicMediaReference publicReferences;
+    /** 公共设施只请求权限判断。 */
     private final AccountSecurity accounts;
 
+    /** 本地上传媒体的存储根目录，默认 ./local-data/media。 */
     @Value("${shop.media.root:./local-data/media}")
     private String storageRoot;
 

@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/users/phone/bind")
 @RequiredArgsConstructor
 public class PhoneBindingController {
+    /** 处理已登录用户的手机号绑定和会话鉴权版本更新。 */
     private final PhoneBindingService binding;
 
     /** 发送验证码前确认当前账号有效，验证码不出现在响应里。 */

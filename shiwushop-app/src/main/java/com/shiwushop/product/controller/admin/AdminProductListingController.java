@@ -15,7 +15,9 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/admin/products")
 @RequiredArgsConstructor
 public class AdminProductListingController {
+    /** 管理商家商品资料、SKU、展示参数及商品送审状态。 */
     private final ProductService products;
+    /** 从当前登录请求核验管理权限。 */
     private final AdminAuth adminAuth;
 
     @PostMapping("/{id}/decision")

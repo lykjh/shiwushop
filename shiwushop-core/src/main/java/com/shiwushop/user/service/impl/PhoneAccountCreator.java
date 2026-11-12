@@ -18,9 +18,13 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class PhoneAccountCreator {
+    /** 持久化用户公开资料及私有邮箱字段。 */
     private final UserProfileMapper profiles;
+    /** 持久化登录账号状态、密码哈希和会话鉴权版本。 */
     private final UserAccountMapper accounts;
+    /** 保存手机号密文和用于查找已绑定账号的摘要。 */
     private final PhoneBindingMapper bindings;
+    /** 加密和解密业务私密字段。 */
     private final PrivacyCipher privacy;
 
     /** 任一步写入失败即回滚三张表，调用方在提交完成后再建立 Session。 */

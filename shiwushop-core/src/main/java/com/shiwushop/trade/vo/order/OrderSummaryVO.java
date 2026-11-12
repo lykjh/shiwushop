@@ -3,6 +3,7 @@ package com.shiwushop.trade.vo.order;
 import lombok.Data;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 
 @Data
 public class OrderSummaryVO {
@@ -28,4 +29,6 @@ public class OrderSummaryVO {
         memberLevelCode; // 下单时冻结的会员等级代码。
     private BigDecimal originalAmount, // 按普通原价计算的商品总额，单位元。
         discountAmount; // 分配给当前对象的优惠金额，单位元。
+    /** 买家订单列表展示的待支付截止时间。 */
+    private LocalDateTime payExpiresAt;
 }

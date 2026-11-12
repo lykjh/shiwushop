@@ -4,6 +4,20 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+/**
+ * @param id 砍价单 ID
+ * @param activityId 营销活动 ID
+ * @param activitySkuId 活动 SKU ID
+ * @param skuId 商品 SKU ID
+ * @param status 砍价单当前的状态
+ * @param startAmount 活动开始时的金额
+ * @param targetAmount 活动或调整希望达到的金额
+ * @param currentAmount 砍价单当前价格，单位为元
+ * @param requiredHelpers 砍价达标所需的有效助力人数
+ * @param helpCount 砍价单已接受的有效助力次数
+ * @param helpExpiresAt 砍价单停止接受助力的时间
+ * @param purchaseExpiresAt 活动参与者允许完成下单的截止时间
+ */
 public record BargainPublicVO(
     /** 当前记录 ID。 */
     long id,
@@ -30,6 +44,23 @@ public record BargainPublicVO(
     /** 砍价成功后的购买截止时间。 */
     OffsetDateTime purchaseExpiresAt
 ) {
+    /**
+     * @param id 砍价单 ID
+     * @param activityId 营销活动 ID
+     * @param activitySkuId 活动 SKU ID
+     * @param skuId 商品 SKU ID
+     * @param status 砍价单当前的状态
+     * @param startAmount 活动开始时的金额
+     * @param targetAmount 活动或调整希望达到的金额
+     * @param currentAmount 砍价单当前价格，单位为元
+     * @param requiredHelpers 砍价达标所需的有效助力人数
+     * @param helpCount 砍价单已接受的有效助力次数
+     * @param helpExpiresAt 砍价单停止接受助力的时间
+     * @param purchaseExpiresAt 活动参与者允许完成下单的截止时间
+     * @param participationId 营销活动参与记录 ID
+     * @param orderId 订单 ID
+     * @param canPurchase 商品或 SKU 当前是否允许购买
+     */
     public record Mine(
         /** 当前记录 ID。 */
         long id,
@@ -64,6 +95,11 @@ public record BargainPublicVO(
     ) {
     }
 
+    /**
+     * @param items 当前返回的明细列表
+     * @param hasMore 当前结果页之后是否还有记录
+     * @param nextAfterId 请求下一页时携带的 ID 游标
+     */
     public record Page(
         /** 当前对象的明细列表。 */
         List<Mine> items,

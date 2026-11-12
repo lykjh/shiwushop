@@ -20,7 +20,9 @@ import java.nio.charset.StandardCharsets;
 
 @Component
 public class DiscoveryCursor {
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper json;
+    /** 签署和校验商品发现分页游标所用的密钥。 */
     private final SecretKeySpec key;
 
     /** 配置搜索游标签名密钥；未配置时为当前进程生成随机密钥。 */
@@ -36,7 +38,13 @@ public class DiscoveryCursor {
         this.key = new SecretKeySpec(secret, "HmacSHA256");
     }
 
-    /** 游标携带的搜索快照、排序位置、查询指纹、访问身份和到期时间。 */
+    /** 游标携带的搜索快照、排序位置、查询指纹、访问身份和到期时间。
+     * @param pit 搜索分页所用的 OpenSearch 时间点标识
+     * @param sort 查询结果的排序方式
+     * @param query 当前请求使用的筛选或查询条件
+     * @param userId 用户 ID
+     * @param expiresAt 凭证、活动资格或记录的失效时间
+     */
     public record State(String pit, List<Object> sort, String query, Long userId, long expiresAt) {
     }
 

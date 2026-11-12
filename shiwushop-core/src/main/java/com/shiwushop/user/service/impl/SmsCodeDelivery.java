@@ -27,20 +27,31 @@ import java.util.UUID;
 class SmsCodeDelivery {
     /** 本类日志记录器，供业务事件或故障诊断使用。 */
     private static final Logger log = LoggerFactory.getLogger(SmsCodeDelivery.class);
+    /** 生成需要由本地签发的短信验证码。 */
     private final SecureRandom random = new SecureRandom();
+    /** 计算手机号查找摘要并定位已绑定账号。 */
     private final PhoneLookup phones;
+    /** 保存手机号密文和用于查找已绑定账号的摘要。 */
     private final PhoneBindingMapper bindings;
+    /** 持久化登录账号状态、密码哈希和会话鉴权版本。 */
     private final UserAccountMapper accounts;
+    /** 使用 Redis 执行令牌桶和风控次数限制。 */
     private final RateLimiter limiter;
+    /** 保存短信验证码挑战、发码冷却和核验次数。 */
     private final SmsChallengeStore challenges;
+    /** 短信渠道边界。 */
     private final SmsSender sender;
 
+    /** 同一出口 IP 的短信发码令牌每秒补充数，默认每秒 2 个。 */
     @Value("${shop.sms.ip-tokens-per-second:2}")
     private long ipTokensPerSecond;
+    /** 同一出口 IP 的短信发码令牌桶容量，默认 20 个。 */
     @Value("${shop.sms.ip-burst:20}")
     private long ipBurst;
+    /** 手机号入口全站发码令牌每秒补充数，默认每秒 1 个。 */
     @Value("${shop.sms.entry-global-tokens-per-second:1}")
     private long entryGlobalRate;
+    /** 手机号入口全站发码令牌桶容量，默认 20 个。 */
     @Value("${shop.sms.entry-global-burst:20}")
     private long entryGlobalBurst;
 

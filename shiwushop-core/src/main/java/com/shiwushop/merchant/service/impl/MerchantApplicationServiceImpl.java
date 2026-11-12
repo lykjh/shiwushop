@@ -37,12 +37,19 @@ public class MerchantApplicationServiceImpl implements MerchantApplicationServic
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
     /** 入驻申请允许的证件类型：身份证、营业执照、食品经营许可证和健康证明。 */
     private static final Set<String> DOCUMENT_TYPES = Set.of("IDENTITY", "BUSINESS_LICENSE", "FOOD_LICENSE", "HEALTH_CERT");
+    /** 持久化商家入驻申请及其审核状态。 */
     private final MerchantApplicationMapper applications;
+    /** 持久化入驻申请各版本关联的私有资质证照。 */
     private final MerchantApplicationDocumentMapper documents;
+    /** 保存商家入驻申请各版本的审核决定。 */
     private final MerchantApplicationReviewMapper reviews;
+    /** 读写店铺资料、资质状态及公开店铺列表。 */
     private final ShopMapper shops;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accounts;
+    /** 校验媒体的所有者、用途和可引用状态。 */
     private final MediaAssetAccess media;
+    /** 保存物流与搜索的待投递事件、认领租约和处理进度。 */
     private final OutboxEventMapper outbox;
 
     /** 创建一店一申请；资质图片须由申请人以私有用途上传。 */

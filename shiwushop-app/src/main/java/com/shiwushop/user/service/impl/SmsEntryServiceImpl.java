@@ -33,16 +33,27 @@ public class SmsEntryServiceImpl implements SmsEntryService {
     private static final String ENTRY = "entry";
     /** 本类日志记录器，供业务事件或故障诊断使用。 */
     private static final Logger log = LoggerFactory.getLogger(SmsEntryServiceImpl.class);
+    /** 计算手机号查找摘要并定位已绑定账号。 */
     private final PhoneLookup phones;
+    /** 保存手机号密文和用于查找已绑定账号的摘要。 */
     private final PhoneBindingMapper bindings;
+    /** 保存短信验证码挑战、发码冷却和核验次数。 */
     private final SmsChallengeStore challenges;
+    /** 管理手机号验证后供首次注册使用的短期票据。 */
     private final PhoneRegistrationTicketStore tickets;
+    /** 检查发码预算并向短信渠道发出验证码请求。 */
     private final SmsCodeDelivery delivery;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accountAccess;
+    /** 读取和更新账号状态、角色与会话鉴权版本的 Redis 缓存。 */
     private final AccountAuthCache authCache;
+    /** 为已验证的未绑定手机号创建并绑定新账号。 */
     private final PhoneAccountCreator creator;
+    /** 为自动创建的账号生成候选用户名。 */
     private final RandomUsername usernames;
+    /** 检查登录入口是否还有可用请求令牌。 */
     private final LoginRateLimiter loginLimiter;
+    /** 以 BCrypt 保存密码哈希并校验提交的密码。 */
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder();
 
     /** 新入口对未绑定手机号也实际发送验证码，另设全站短信发送预算。 */

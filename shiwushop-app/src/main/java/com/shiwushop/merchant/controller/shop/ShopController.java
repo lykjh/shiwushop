@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/shops")
 @RequiredArgsConstructor
 public class ShopController {
+    /** 处理店铺的公开读取、管理及归属变更。 */
     private final ShopService shopService;
 
     /** 按可选分类筛选公开店铺，并使用页码和每页条数返回一页结果。 */

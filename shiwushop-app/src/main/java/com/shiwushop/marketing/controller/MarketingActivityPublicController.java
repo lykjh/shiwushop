@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @RequestMapping("/marketing/activities")
 public class MarketingActivityPublicController {
+    /** 查询买家可浏览的营销活动及其商品、优惠内容。 */
     private final MarketingActivityPublicService activities;
 
     @GetMapping

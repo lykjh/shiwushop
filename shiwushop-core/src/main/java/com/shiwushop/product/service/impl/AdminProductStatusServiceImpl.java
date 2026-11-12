@@ -19,8 +19,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class AdminProductStatusServiceImpl implements AdminProductStatusService {
+    /** 读写商品、品牌关系和销量，并查询公开商品列表。 */
     private final ProductMapper productMapper;
+    /** 保存物流与搜索的待投递事件、认领租约和处理进度。 */
     private final OutboxEventMapper outboxEventMapper;
+    /** 处理店铺的公开读取、管理及归属变更。 */
     private final ShopService shopService;
 
     /** 拒绝上架指令；状态写入与搜索事件任一失败时整体回滚。 */

@@ -15,6 +15,7 @@ import java.util.*;
 @Component
 @RequiredArgsConstructor
 public class ActivityContentHash {
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper json;
 
     public byte[] hash(Object value) {

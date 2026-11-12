@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class AfterSaleTimeoutJob {
+    /** 登记售后阶段期限，并处理到期后生成的平台待办。 */
     private final AfterSaleTimeoutService service;
 
     /** 定期生成或过期售后待办，不推进售后业务状态。 */

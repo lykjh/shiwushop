@@ -3,6 +3,14 @@ package com.shiwushop.marketing.vo;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+/**
+ * @param id 发券 ID
+ * @param sourceKind 来源业务的类型
+ * @param state 发券当前的状态
+ * @param entitledCount 按本次发放资格可领取的优惠券张数
+ * @param expiresAt 凭证、活动资格或记录的失效时间
+ * @param coupons 本次返回的优惠券列表
+ */
 public record CouponGrantVO(
     /** 发券义务 ID。 */
     Long id,
@@ -17,6 +25,11 @@ public record CouponGrantVO(
     /** 该发券义务下的用户券实例列表。 */
     List<CouponVO> coupons
 ) {
+    /**
+     * @param items 当前返回的明细列表
+     * @param hasMore 当前结果页之后是否还有记录
+     * @param nextCursor 继续读取下一页时使用的游标
+     */
     public record Page(
         /** 当前对象的明细列表。 */
         List<CouponGrantVO> items,

@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @RequestMapping({"/admin/marketing", "/merchant/shops/{shopId}/marketing"})
 public class MarketingActivityController {
+    /** 管理营销活动草稿、审批、商家协议和启停状态。 */
     private final MarketingActivityService activities;
 
     private ResponseEntity<Result<ActivityAdminVO>> response(ActivityAdminVO.Version result) {

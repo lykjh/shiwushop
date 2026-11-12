@@ -26,19 +26,29 @@ import java.time.LocalDateTime;
 @Service
 @RequiredArgsConstructor
 public class AfterSaleTimeoutServiceImpl implements AfterSaleTimeoutService {
+    /** 保存售后期限计划与平台待办的激活、领取和关闭状态。 */
     private final AfterSaleTimeoutMapper tasks;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accounts;
+    /** 查询并更新售后申请及其处理状态。 */
     private final AfterSaleCaseMapper cases;
+    /** 管理业务读写所使用的数据库事务。 */
     private final PlatformTransactionManager transactions;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock clock;
+    /** 售后申请等待审核的期限，单位为小时，默认 48。 */
     @Value("${shop.aftersale.timeout-review-hours:48}")
     private long reviewHours;
+    /** 审核通过后等待买家寄回商品的期限，单位为天，默认 7。 */
     @Value("${shop.aftersale.timeout-return-days:7}")
     private long returnDays;
+    /** 买家寄回后等待商家收件的期限，单位为天，默认 7。 */
     @Value("${shop.aftersale.timeout-receipt-days:7}")
     private long receiptDays;
+    /** 等待发起退款的期限，单位为小时，默认 24。 */
     @Value("${shop.aftersale.timeout-refund-hours:24}")
     private long refundHours;
+    /** 创建售后超时任务时记录的规则版本，默认 1。 */
     @Value("${shop.aftersale.timeout-rule-version:1}")
     private int ruleVersion;
 

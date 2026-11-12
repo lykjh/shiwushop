@@ -4,6 +4,13 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped;
 
 import java.time.OffsetDateTime;
 
+/**
+ * @param task 关联的待办或后台处理任务
+ * @param userId 用户 ID
+ * @param ruleVersion 执行本条记录时采用的规则版本
+ * @param nextAttemptAt 任务允许进行下一次尝试的时间
+ * @param lastErrorCode 上一次执行失败的错误代码
+ */
 public record AdminRewardTaskVO(
     /** 会员权益任务详情。 */
     @JsonUnwrapped MemberRewardTaskVO task,

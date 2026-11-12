@@ -35,6 +35,7 @@ import java.util.List;
 @RequestMapping("/merchant/products")
 @RequiredArgsConstructor
 public class MerchantProductController {
+    /** 管理商家商品资料、SKU、展示参数及商品送审状态。 */
     private final ProductService productService;
 
     /** 在当前商家有权限的店铺中创建商品草稿；服务层校验店铺归属。 */

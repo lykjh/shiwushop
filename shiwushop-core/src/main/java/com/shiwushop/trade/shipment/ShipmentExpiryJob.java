@@ -19,9 +19,13 @@ import java.util.concurrent.TimeUnit;
 @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "shop.shipment.expiry-enabled", havingValue = "true", matchIfMissing = true)
 @RequiredArgsConstructor
 public class ShipmentExpiryJob {
+    /** 处理商家发货、包裹查询和买家确认收货。 */
     private final ShipmentService shipmentService;
+    /** 读写订单包裹、收货状态和自动确认收货待处理数据。 */
     private final ShipmentMapper shipmentMapper;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock clock;
+    /** 物流后台任务每轮扫描和处理的时间预算，单位为毫秒，默认 20000。 */
     @Value("${shop.shipment.scan-budget-ms:20000}")
     private long scanBudgetMillis = 20000;
 

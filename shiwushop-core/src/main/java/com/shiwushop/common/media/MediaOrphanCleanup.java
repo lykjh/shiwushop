@@ -24,10 +24,13 @@ public class MediaOrphanCleanup {
     /** 受清理器管理的图片文件名格式：UUID 加 png 或 jpg 扩展名。 */
     private static final Pattern STORED_IMAGE = Pattern.compile(
             "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\\.(png|jpg)");
+    /** 保存上传媒体的归属、用途、可用状态和文件存储键。 */
     private final MediaAssetMapper assets;
 
+    /** 本地上传媒体的存储根目录，默认 ./local-data/media。 */
     @Value("${shop.media.root:./local-data/media}")
     private String storageRoot;
+    /** 清理孤立媒体前保留文件的时长，单位为小时，默认 24。 */
     @Value("${shop.media.orphan-retention-hours:24}")
     private long retentionHours;
 

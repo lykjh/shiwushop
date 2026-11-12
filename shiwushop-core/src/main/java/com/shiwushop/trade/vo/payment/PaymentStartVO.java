@@ -1,5 +1,12 @@
 package com.shiwushop.trade.vo.payment;
 
+/**
+ * @param paymentId 支付记录 ID
+ * @param orderId 订单 ID
+ * @param channel 支付或发起业务所用的渠道代码
+ * @param status 支付交易当前的状态
+ * @param payUrl 前往收银台或支付页面的地址
+ */
 public record PaymentStartVO(
     /** 支付记录 ID。 */
     Long paymentId,

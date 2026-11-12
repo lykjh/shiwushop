@@ -17,9 +17,13 @@ import java.util.concurrent.TimeUnit;
 
 @Service
 public class CaptchaServiceImpl implements CaptchaService {
+    /** 生成滑块图像并校验提交的拖动轨迹。 */
     private final ImageCaptchaApplication captchaApplication;
+    /** 签发和一次性消费绑定会话的滑块凭证。 */
     private final CaptchaProofStore proofStore;
+    /** 限制本实例同时生成滑块的任务数。 */
     private final Semaphore generationSlots;
+    /** 等待本地滑块生成许可的时长，单位为毫秒。 */
     private final long generationWaitMs;
 
     public CaptchaServiceImpl(ImageCaptchaApplication captchaApplication, CaptchaProofStore proofStore,
@@ -36,7 +40,7 @@ public class CaptchaServiceImpl implements CaptchaService {
 
     /** 获取本实例图像生成许可后制作滑块；异常时也释放许可。 */
     @Override
-    public ApiResponse<ImageCaptchaVO> generateCaptcha() {
+    public ImageCaptchaVO generateCaptcha() {
         try {
             // 许可覆盖实际图像生成；等待超时释放请求线程并提示客户端稍后重试。
             if (!generationSlots.tryAcquire(generationWaitMs, TimeUnit.MILLISECONDS)) {
@@ -53,7 +57,7 @@ public class CaptchaServiceImpl implements CaptchaService {
             if (response == null || !response.isSuccess()) {
                 throw new BusinessException(503, "暂时无法生成滑块验证码");
             }
-            return response;
+            return response.getData();
         } finally {
             generationSlots.release();
         }

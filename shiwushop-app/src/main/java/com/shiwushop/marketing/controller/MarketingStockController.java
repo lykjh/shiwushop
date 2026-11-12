@@ -16,6 +16,7 @@ import java.util.List;
 @RequiredArgsConstructor
 @RequestMapping({"/admin/marketing", "/merchant/shops/{shopId}/marketing"})
 public class MarketingStockController {
+    /** 管理活动库存池和普通库存之间的划转。 */
     private final MarketingStockService stock;
 
     @GetMapping("/activities/{activityId}/stock-pools")

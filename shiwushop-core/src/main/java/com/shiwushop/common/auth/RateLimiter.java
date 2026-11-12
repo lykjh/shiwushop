@@ -179,6 +179,7 @@ public class RateLimiter {
     private static final DefaultRedisScript<Long> AUTH_CLEAR_EVENT = new DefaultRedisScript<>(
             "return redis.call('DEL', unpack(KEYS))", Long.class);
 
+    /** 使用字符串键值和 Lua 脚本访问 Redis。 */
     private final StringRedisTemplate redis;
 
     public RateLimiter(StringRedisTemplate redis) {
@@ -234,6 +235,20 @@ public class RateLimiter {
         }
     }
 
+    /**
+     * @param bucket 当前风控计数所属的时间桶
+     * @param requests 当前统计范围的请求总次数
+     * @param failures 当前统计范围的失败次数
+     * @param sessionFailures 当前会话累计的失败次数
+     * @param sessionBlockFailures 会话维度触发短时拦截的失败次数
+     * @param sharedFailures 共享请求维度累计的失败次数
+     * @param accountFailures 账号维度的失败次数
+     * @param deviceFailures 同一设备维度累计的失败次数
+     * @param deviceSuccesses 同一设备维度累计的成功次数
+     * @param sharedSuccesses 共享请求维度累计的成功次数
+     * @param sessionAttempts 当前会话累计的请求尝试次数
+     * @param sessionRetrySeconds 会话限制解除前的等待秒数
+     */
     public record AuthRiskSnapshot(long bucket, long requests, long failures,
                                    long sessionFailures, long sessionBlockFailures, long sharedFailures,
                                    long accountFailures, long deviceFailures, long deviceSuccesses,

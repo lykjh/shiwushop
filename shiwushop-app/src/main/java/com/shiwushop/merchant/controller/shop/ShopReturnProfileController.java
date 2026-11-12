@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/merchant/shops/{shopId}/return-profile")
 @RequiredArgsConstructor
 public class ShopReturnProfileController {
+    /** 维护店铺退货资料，并为售后流程提供冻结的收件信息。 */
     private final ShopReturnProfileService service;
 
     /** 读取当前店主的私密退货资料。 */

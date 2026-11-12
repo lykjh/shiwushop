@@ -16,7 +16,9 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "shop.member.enabled", havingValue = "true")
 public class MemberRewardJob {
+    /** 供管理员查询和重试权益任务，并为后台任务提供认领与释放操作。 */
     private final MemberTaskService tasks;
+    /** 提供订单权益发放与退款冲回的对账入口。 */
     private final OrderRewardService orders;
 
     @Scheduled(fixedDelayString = "${shop.member.scan-delay-ms:60000}")

@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "shop.marketing.enabled", havingValue = "true")
 public class MarketingGroupExpiryScheduler {
+    /** 推进到期未成团的拼团，并关闭其成团履约资格。 */
     private final MarketingGroupExpiryService groups;
 
     @Scheduled(fixedDelay = 5000)

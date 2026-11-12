@@ -17,6 +17,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class BrandController {
 
+    /** 维护商品品牌并提供公开品牌查询。 */
     private final BrandService brandService;
 
     /** 列出公开品牌；传入分类 ID 时只返回该分类可用的品牌。 */

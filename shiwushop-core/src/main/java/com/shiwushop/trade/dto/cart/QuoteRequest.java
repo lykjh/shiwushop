@@ -8,6 +8,18 @@ import tools.jackson.databind.annotation.JsonDeserialize;
 
 import java.util.List;
 
+/**
+ * @param source 当前记录的业务来源
+ * @param cartItemIds 本次选中的购物车项目 ID 列表
+ * @param skuId 商品 SKU ID
+ * @param quantity 当前订单项、发货项或商品操作的件数
+ * @param addressId 收货地址 ID
+ * @param businessType 普通、秒杀、拼团、砍价或积分兑换等交易类型
+ * @param activitySkuId 活动 SKU ID
+ * @param groupId 拼团单 ID
+ * @param bargainId 砍价单 ID
+ * @param shopChoices 当前操作可选择的店铺列表
+ */
 public record QuoteRequest(
     /** 报价来源：CART 购物车、DIRECT 直接购买。 */
     @NotNull @Pattern(regexp = "CART|DIRECT") String source,

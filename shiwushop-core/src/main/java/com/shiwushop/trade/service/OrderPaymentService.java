@@ -6,6 +6,7 @@ import com.shiwushop.trade.vo.payment.PaymentCheckoutVO;
 
 import java.util.Map;
 
+/** 编排订单支付、支付结果核对、取消与超时处理。 */
 public interface OrderPaymentService {
     /** 请求取消本人订单，返回 CANCELLED 或 CANCEL_PENDING。 */
     String cancelOrder(Long userId, Long orderId);

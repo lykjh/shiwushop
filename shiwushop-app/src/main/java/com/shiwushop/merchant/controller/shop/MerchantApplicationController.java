@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/merchant/applications")
 @RequiredArgsConstructor
 public class MerchantApplicationController {
+    /** 处理商家入驻资料、私有证照、审核和资质撤回。 */
     private final MerchantApplicationService applications;
 
     /** 本人创建私有资质申请草稿。 */

@@ -61,17 +61,27 @@ public class SdkAlipayGateway implements AlipayGateway, RefundGateway, BillDownl
     /** 支付网关配置允许使用的地址集合，包含受支持的沙箱与正式地址。 */
     private static final Set<String> OFFICIAL_GATEWAYS = Set.of(
             SANDBOX_GATEWAY, SANDBOX_GATEWAY_ALT, PRODUCTION_GATEWAY);
+    /** 支付宝应用 ID，用于签名请求和核对支付回调。 */
     private final String appId;
+    /** 预期收款商户的支付宝 ID，用于核对支付结果。 */
     private final String sellerId;
+    /** 支付宝验签公钥，用来验证支付回调的签名。 */
     private final String publicKey;
+    /** 本地支付宝商户签名私钥的文件路径。 */
     private final String privateKeyPath;
+    /** 支付宝异步支付结果的通知地址。 */
     private final String notifyUrl;
+    /** 支付宝正式或沙箱网关的访问地址。 */
     private final String gatewayUrl;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
+    /** 建立支付宝网关连接的超时时间，单位为毫秒，默认 3000。 */
     @Value("${shop.alipay.connect-timeout-ms:3000}")
     private int connectTimeoutMs = 3000;
+    /** 等待支付宝网关响应的超时时间，单位为毫秒，默认 5000。 */
     @Value("${shop.alipay.read-timeout-ms:5000}")
     private int readTimeoutMs = 5000;
+    /** 首次发送渠道请求时初始化并缓存的支付宝 SDK 客户端。 */
     private volatile AlipayClient client;
 
     public SdkAlipayGateway(@Value("${shop.alipay.app-id}") String appId,

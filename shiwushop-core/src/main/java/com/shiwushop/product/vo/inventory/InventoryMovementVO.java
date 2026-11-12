@@ -2,6 +2,14 @@ package com.shiwushop.product.vo.inventory;
 
 import java.time.LocalDateTime;
 
+/**
+ * @param id 库存流水 ID
+ * @param reason 库存流水此次处理或状态变化的原因
+ * @param delta 本次记录的变化量，可为正或负
+ * @param balanceAfter 本次操作后的余额
+ * @param orderItemId 订单明细项 ID
+ * @param createdAt 记录的创建时间
+ */
 public record InventoryMovementVO(
     /** 当前记录 ID。 */
     Long id,

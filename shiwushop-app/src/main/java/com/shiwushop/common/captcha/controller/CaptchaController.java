@@ -23,7 +23,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/users")
 @RequiredArgsConstructor
 public class CaptchaController {
+    /** 提供滑块图像、轨迹验证和一次性凭证消费。 */
     private final CaptchaService captchaService;
+    /** 限制滑块生成、校验及失败重试。 */
     private final CaptchaRateLimiter captchaRateLimiter;
 
     /**
@@ -31,7 +33,7 @@ public class CaptchaController {
      * 生成图片会占用处理资源；限流器负责控制入口负载。
      */
     @GetMapping("/generate")
-    public Result<ApiResponse<ImageCaptchaVO>> generate(HttpServletRequest request) {
+    public Result<ImageCaptchaVO> generate(HttpServletRequest request) {
         captchaRateLimiter.checkGenerate(request);
         return Result.success(captchaService.generateCaptcha());
     }

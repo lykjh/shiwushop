@@ -4,6 +4,16 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.math.BigDecimal;
 
+/**
+ * @param orderId 订单 ID
+ * @param pointStatus 订单对应的积分权益处理状态
+ * @param growthStatus 订单对应的成长权益处理状态
+ * @param creditedPointUnits 已入账的积分最小单位数
+ * @param creditedGrowthAmount 已入账的成长值
+ * @param clawedBackPointUnits 已冲回的积分最小单位数
+ * @param clawedBackGrowthAmount 已冲回的成长值
+ * @param exclusionReason 该条记录被排除出处理范围的原因
+ */
 public record OrderRewardSummary(
     /** 关联订单 ID。 */
     @JsonIgnore long orderId,

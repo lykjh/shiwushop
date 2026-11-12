@@ -10,7 +10,9 @@ import org.apache.ibatis.annotations.Select;
 import java.time.LocalDateTime;
 import java.util.List;
 
+/** 保存售后操作审计和买家可读的售后时间线。 */
 public interface AfterSaleAuditMapper {
+    /** 写入指定售后单的操作、操作者和审计摘要。 */
     @Insert("""
             INSERT INTO audit_events (actor_user_id,action,target_type,target_id,summary,occurred_at)
             VALUES (#{actor},#{action},'AFTER_SALE',#{caseId},#{summary},#{now})
@@ -19,6 +21,7 @@ public interface AfterSaleAuditMapper {
                @Param("caseId") Long caseId, @Param("summary") String summary,
                @Param("now") LocalDateTime now);
 
+    /** 按 ID 游标查询售后单允许公开的时间线事件。 */
     @ConstructorArgs({
             @Arg(column = "id", javaType = Long.class, id = true),
             @Arg(column = "action", javaType = String.class),

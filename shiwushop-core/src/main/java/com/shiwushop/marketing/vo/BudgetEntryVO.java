@@ -6,6 +6,23 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 
+/**
+ * @param id 活动预算 ID
+ * @param budgetId 活动预算 ID
+ * @param eventKind 流水或任务事件的业务类型
+ * @param heldDelta 本次操作导致的占用余额变化量
+ * @param spentDelta 本次操作引起的已支出金额变化量
+ * @param heldAfter 本次操作后的占用余额
+ * @param spentAfter 本次处理后累计已支出的余额
+ * @param orderId 订单 ID
+ * @param afterSaleCaseId 售后申请 ID
+ * @param createdAt 记录的创建时间
+ * @param reason 活动预算此次处理或状态变化的原因
+ * @param budgetDeltaAmount 本次预算额度调整的金额变化量
+ * @param budgetAfter 调整后的预算额度
+ * @param actorUserId 执行该操作的用户 ID
+ * @param evidenceRef 人工核对所用的凭据引用
+ */
 public record BudgetEntryVO(
     /** 当前记录 ID。 */
     Long id,

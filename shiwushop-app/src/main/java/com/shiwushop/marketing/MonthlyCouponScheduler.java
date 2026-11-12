@@ -15,7 +15,9 @@ import java.util.Set;
 @RequiredArgsConstructor
 @Slf4j
 public class MonthlyCouponScheduler {
+    /** 按月登记和发放会员优惠券。 */
     private final MonthlyCouponService service;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock clock;
 
     @Scheduled(fixedDelayString = "${shop.marketing.monthly-scan-ms:60000}")

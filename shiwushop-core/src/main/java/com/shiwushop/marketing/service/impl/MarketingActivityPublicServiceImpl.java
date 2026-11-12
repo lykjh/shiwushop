@@ -20,11 +20,17 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class MarketingActivityPublicServiceImpl implements MarketingActivityPublicService {
+    /** 读取可公开展示的活动、商品范围和优惠规则。 */
     private final MarketingActivityPublicMapper mapper;
+    /** 管理活动版本、适用商品、优惠规则、预算提案和审核记录的持久化。 */
     private final MarketingActivityMapper activities;
+    /** 交易使用的商品快照、规格和可售性。 */
     private final TradingProductService products;
+    /** 提供营销功能开关。 */
     private final MarketingSettings settings;
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper json;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     private void enabled() {

@@ -11,7 +11,9 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 public class AdminAccountQueryService {
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accountAccess;
+    /** 持久化登录账号状态、密码哈希和会话鉴权版本。 */
     private final UserAccountMapper accounts;
 
     /** 管理员只能查询账号身份与状态，不返回密码和私人资料。 */

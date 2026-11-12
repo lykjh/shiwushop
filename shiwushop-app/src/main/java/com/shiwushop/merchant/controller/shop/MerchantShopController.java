@@ -19,6 +19,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class MerchantShopController {
 
+    /** 处理店铺的公开读取、管理及归属变更。 */
     private final ShopService shopService;
 
     /**

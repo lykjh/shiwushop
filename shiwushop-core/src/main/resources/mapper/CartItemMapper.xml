@@ -5,4 +5,10 @@
         SELECT id, user_id AS userId, sku_id AS skuId, quantity
         FROM cart_items WHERE id = #{id} AND user_id = #{userId} FOR UPDATE
     </select>
+
+    <insert id="insertOrUpdateCartItem">
+        INSERT INTO cart_items (user_id, sku_id, quantity)
+        VALUES (#{userId}, #{skuId}, #{quantity})
+        ON DUPLICATE KEY UPDATE quantity = quantity + #{quantity}
+    </insert>
 </mapper>

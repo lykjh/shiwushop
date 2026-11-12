@@ -38,15 +38,34 @@ import java.util.Objects;
 public class ManualSettlementServiceImpl implements ManualSettlementService {
     /** 人工结算计算使用的零金额，单位为元，保留两位小数。 */
     private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(2);
+    /** 读写人工结算单、明细、状态和调整记录。 */
     private final ManualSettlementMapper settlements;
+    /** 读写订单、付款和履约状态，并提供取消与到期任务查询。 */
     private final OrderMapper orders;
+    /** 处理店铺的公开读取、管理及归属变更。 */
     private final ShopService shops;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accounts;
+    /** 由持有订单锁的调用方在同一事务内调用。 */
     private final MarketingOrderSettlement sourceLocks;
+    /** 成交时冻结的营销承担和已执行冲回。 */
     private final MarketingSettlementFacts marketing;
+    /** 结算读取售后终态与退款事实。 */
     private final AfterSaleSettlementFacts afterSales;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
+    /**
+     * @param candidate 满足筛选条件的候选记录
+     * @param cashPaid 现金实际支付金额，单位为元
+     * @param cashRefunded 现金退款金额，单位为元
+     * @param subsidy 本次活动或结算计入的补贴金额
+     * @param reversal 与原记账记录关联的冲回结果
+     * @param cost 平台或商家为该项权益承担的成本
+     * @param costReversal 已冲回的权益成本
+     * @param sourceHash 来源数据或请求的摘要
+     * @param includedRefunds 本次核算已纳入的退款信息
+     */
     private record Quote(SettlementView.Candidate candidate, BigDecimal cashPaid, BigDecimal cashRefunded,
                          BigDecimal subsidy, BigDecimal reversal, BigDecimal cost, BigDecimal costReversal,
                          byte[] sourceHash, List<Long> includedRefunds) {

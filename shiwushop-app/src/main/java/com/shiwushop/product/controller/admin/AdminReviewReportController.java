@@ -21,7 +21,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/admin/review-reports")
 @RequiredArgsConstructor
 public class AdminReviewReportController {
+    /** 从当前登录请求核验管理权限。 */
     private final AdminAuth auth;
+    /** 处理买家评价和追评，以及评价举报、审核与退款后的评分调整。 */
     private final ReviewService reviews;
 
     /** 管理员按游标查看待处理的评价举报。 */

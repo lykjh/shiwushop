@@ -25,18 +25,31 @@ public class AuthRiskLimiter {
     /** 缺少设备维度时传入的字符串占位键，保持风险脚本键位固定。 */
     private static final String UNUSED_STRING = PREFIX + "unused:string";
 
+    /** 使用 Redis 执行令牌桶和风控次数限制。 */
     private final RateLimiter rateLimiter;
+    /** 记录当前业务处理情况的运行指标。 */
     private final MeterRegistry metrics;
+    /** 触发登录滑块挑战的账号密码失败次数阈值。 */
     private final long accountFailures;
+    /** 触发滑块挑战的会话失败次数阈值。 */
     private final long sessionFailures;
+    /** 触发会话短时限制的失败次数阈值。 */
     private final long sessionBlockFailures;
+    /** 触发注册滑块挑战的会话注册尝试次数阈值。 */
     private final long sessionRegisterAttempts;
+    /** 每个共享出口保留的会话风控记录数量上限。 */
     private final long maxTrackedSessions;
+    /** 触发注册风险挑战的同设备成功注册次数阈值。 */
     private final long deviceRegisterSuccesses;
+    /** 共享出口与浏览器类别维度的成功注册次数阈值，结合当前设备的注册记录判断风险。 */
     private final long ipUaRegisterSuccesses;
+    /** 共享出口与浏览器类别维度每分钟注册请求量的风险阈值。 */
     private final long ipUaRegisterRequestsPerMinute;
+    /** 共享出口与浏览器类别维度的失败次数阈值，须结合请求量和失败比例判断风险。 */
     private final long ipUaFailures;
+    /** 共享出口与浏览器类别维度每分钟请求量的风控阈值。 */
     private final long ipUaRequestsPerMinute;
+    /** 共享出口与浏览器类别的失败比例阈值，使用 0 到 1 的小数表示。 */
     private final double ipUaFailureRatio;
 
     /** 从配置注入各项挑战阈值，并校验跨 Session 跟踪容量至少为一条。 */

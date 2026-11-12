@@ -25,7 +25,9 @@ import java.math.BigDecimal;
 @RequiredArgsConstructor
 public class ProductController {
 
+    /** 公开商品读取与商家商品写入分离，首页缓存仅依赖此接口。 */
     private final PublicProductService productService;
+    /** 优先从首页缓存读取公开商品列表，符合回源条件时查询商品数据。 */
     private final PublicProductCache publicProductCache;
 
     /**

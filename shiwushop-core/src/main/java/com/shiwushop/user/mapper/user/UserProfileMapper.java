@@ -11,15 +11,19 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 import lombok.Data;
 
+/** 持久化用户公开资料及私有邮箱字段。 */
 public interface UserProfileMapper extends BaseMapper<UserProfile> {
+    /** 创建昵称为空的用户资料并回填生成的 ID。 */
     @Insert("INSERT INTO users (nickname) VALUES (NULL)")
     @Options(useGeneratedKeys = true, keyProperty = "id")
     void insertEmpty(UserProfile profile);
 
+    /** 整体替换当前用户的昵称和头像引用。 */
     @Update("UPDATE users SET nickname = #{nickname}, avatar_media_id = #{avatarMediaId} WHERE id = #{userId}")
     int replaceProfile(@Param("userId") Long userId, @Param("nickname") String nickname,
                        @Param("avatarMediaId") Long avatarMediaId);
 
+    /** 读取用户的邮箱密文及解密所需的密钥版本。 */
     @Results({@Result(property = "ciphertext", column = "email_ciphertext"),
             @Result(property = "keyVersion", column = "key_version")})
     @Select("SELECT email_ciphertext, key_version FROM user_private WHERE user_id=#{userId}")

@@ -18,11 +18,17 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class MarketingBargainExpiryServiceImpl implements MarketingBargainExpiryService {
+    /** 定位到期砍价单并更新参与状态和发起名额。 */
     private final MarketingBargainExpiryMapper mapper;
+    /** 保存助力额度、砍价进度及助力明细。 */
     private final MarketingBargainHelpMapper bargains;
+    /** 交易使用的商品快照、规格和可售性。 */
     private final TradingProductService products;
+    /** 管理活动库存占用、消耗和释放的记账操作。 */
     private final MarketingStockLedger stock;
+    /** 提供营销功能开关。 */
     private final MarketingSettings settings;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     @Override

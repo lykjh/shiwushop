@@ -8,6 +8,23 @@ import java.math.BigDecimal;
 
 import tools.jackson.databind.annotation.JsonDeserialize;
 
+/**
+ * @param skuId 商品 SKU ID
+ * @param scopeRole 活动 SKU 在活动范围内的用途
+ * @param memberPrices 按会员等级配置的商品价格
+ * @param activityPrice 活动适用的销售单价
+ * @param perUserLimit 每个用户允许使用或购买的次数、数量上限
+ * @param salesLimit 活动 SKU 可销售的总件数上限
+ * @param teamSize 一个团成功所需的成员人数
+ * @param participationSeconds 活动参与资格的持续时间，单位为秒
+ * @param bargainStartPrice 砍价开始时的商品金额
+ * @param bargainTargetPrice 砍价达标所需的目标金额
+ * @param requiredHelpers 砍价达标所需的有效助力人数
+ * @param dailyHelpLimit 同一用户每天可用的助力次数上限
+ * @param maxOpenSessions 可同时保留的登录会话数上限
+ * @param pointCostUnits 兑换所需的积分最小单位数
+ * @param unitCostAmount 每件商品计入结算的成本金额，单位为元
+ */
 public record ScopeDraft(
     /** 商品规格（SKU）ID。 */
     @NotNull @Positive @JsonDeserialize(using = JsonLongValue.class) Long skuId,

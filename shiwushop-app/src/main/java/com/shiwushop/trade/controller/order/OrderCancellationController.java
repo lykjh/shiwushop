@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiredArgsConstructor
 public class OrderCancellationController {
+    /** 编排订单支付、支付结果核对、取消与超时处理。 */
     private final OrderPaymentService payments;
 
     /** 请求本人订单取消，未决结果由后台继续核对。 */
@@ -25,6 +26,10 @@ public class OrderCancellationController {
                 .body(Result.success(new CancelResult(orderId, status)));
     }
 
+    /**
+     * @param orderId 订单 ID
+     * @param status 订单当前的状态
+     */
     public record CancelResult(
         /** 关联订单 ID。 */
         Long orderId,

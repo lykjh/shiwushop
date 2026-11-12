@@ -3,6 +3,11 @@ package com.shiwushop.user.vo.user;
 import com.shiwushop.user.entity.status.AccountRole;
 import com.shiwushop.user.entity.status.AccountStatus;
 
+/**
+ * @param userId 用户 ID
+ * @param role 当前账号或业务主体的角色代码
+ * @param status 账号当前的状态
+ */
 public record AdminAccountVO(
     /** 所属用户 ID。 */
     Long userId,

@@ -14,6 +14,7 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 public class SearchIndexSource {
+    /** 执行使用命名参数的数据库查询或更新。 */
     private final NamedParameterJdbcTemplate db;
 
     /**
@@ -160,7 +161,10 @@ public class SearchIndexSource {
         return path;
     }
 
-    /** 搜索文档生成时使用的分类父级和可见状态快照。 */
+    /** 搜索文档生成时使用的分类父级和可见状态快照。
+     * @param parentId 上级分类或来源记录 ID
+     * @param visible 当前记录是否对买家公开可见
+     */
     record Category(Long parentId, boolean visible) {
     }
 }

@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Map;
 
+/** 封装支付宝支付下单、交易查询和关闭等渠道操作。 */
 public interface AlipayGateway {
     /** 判断当前配置是否允许安全发起渠道请求。 */
     boolean configured();
@@ -41,9 +42,19 @@ public interface AlipayGateway {
         UNRESOLVED
     }
 
+    /**
+     * @param value 支付渠道返回的二维码内容
+     * @param expiresAt 凭证、活动资格或记录的失效时间
+     */
     record QrCode(String value, LocalDateTime expiresAt) {
     }
 
+    /**
+     * @param status 支付交易当前的状态
+     * @param outTradeNo 提交给支付渠道的商户订单号
+     * @param tradeNo 支付渠道返回的交易流水号
+     * @param amount 本次操作涉及的金额，单位为元
+     */
     record TradeResult(String status, String outTradeNo, String tradeNo, BigDecimal amount) {
     }
 }

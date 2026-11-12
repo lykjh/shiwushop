@@ -16,6 +16,7 @@ import java.util.List;
 @RequestMapping("/merchant/shops/{shopId}/staff")
 @RequiredArgsConstructor
 public class ShopStaffController {
+    /** 由当前店主管理本店员工授权。 */
     private final ShopStaffService staff;
 
     @PutMapping("/{userId}")

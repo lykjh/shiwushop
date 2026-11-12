@@ -26,9 +26,17 @@ import java.time.LocalDateTime;
 public class AccountDeletionRequestController {
     /** 申请注销账号时二次验证凭据的用途标识。 */
     private static final String PURPOSE = "account-deletion";
+    /** 发起、查询和撤回账号注销申请。 */
     private final AccountDeletionRequestService requests;
+    /** 验证当前账号提供的密码或手机号凭证。 */
     private final AccountProofService proof;
 
+    /**
+     * @param status 账号注销申请当前的状态
+     * @param requestedAt 申请发起的时间
+     * @param deadlineAt 当前业务要求完成的截止时间
+     * @param withdrawnAt 用户主动撤回申请的时间
+     */
     public record RequestView(
         /** 注销申请状态：PENDING 待处理、WITHDRAWN 已撤回。 */
         String status,

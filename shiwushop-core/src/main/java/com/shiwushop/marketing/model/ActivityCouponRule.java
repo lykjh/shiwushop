@@ -6,6 +6,17 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 
+/**
+ * @param faceAmount 优惠券的面额，单位为元
+ * @param thresholdAmount 可使用本项权益所需达到的金额门槛，单位为元
+ * @param issueLimit 券活动允许发放的总张数上限
+ * @param perUserLimit 每个用户允许使用或购买的次数、数量上限
+ * @param claimEndAt 活动停止领券的时间
+ * @param validityDays 权益生效后可使用的天数
+ * @param fixedExpireAt 领券后统一使用的固定到期时间
+ * @param grantMode 优惠券发放方式
+ * @param memberLevelCode 当前或成交时对应的会员等级代码
+ */
 public record ActivityCouponRule(
     /** 单张优惠券面额，单位元。 */
     BigDecimal faceAmount,

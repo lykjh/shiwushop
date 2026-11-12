@@ -29,17 +29,29 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class MarketingBargainStartServiceImpl implements MarketingBargainStartService {
+    /** 保存砍价发起记录并检查活动范围与发起额度。 */
     private final MarketingBargainStartMapper mapper;
+    /** 管理活动库存占用、消耗和释放的记账操作。 */
     private final MarketingStockLedger stock;
+    /** 查询砍价单的公开信息及本人参与记录。 */
     private final MarketingBargainQueryService queries;
+    /** 公共设施只请求权限判断。 */
     private final AccountSecurity security;
+    /** 在新交易入口检查账号是否仍允许发起交易。 */
     private final AccountTradeGate tradeGate;
+    /** 查询和初始化会员账户，提供等级、成长值与积分明细。 */
     private final MemberAccountService members;
+    /** 处理店铺的公开读取、管理及归属变更。 */
     private final ShopService shops;
+    /** 交易使用的商品快照、规格和可售性。 */
     private final TradingProductService products;
+    /** 提供营销功能开关。 */
     private final MarketingSettings settings;
+    /** 计算活动草稿及请求内容的摘要，供幂等核对。 */
     private final ActivityContentHash hash;
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper json;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     @Override

@@ -1,5 +1,15 @@
 package com.shiwushop.merchant.vo.shop;
 
+/**
+ * @param contactName 业务资料中的联系人姓名
+ * @param contactPhone 业务资料中的联系电话
+ * @param consignee 收货人姓名
+ * @param phone 用户提交或已绑定的手机号
+ * @param province 收件地址所在的省级行政区
+ * @param city 收件地址所在的市
+ * @param district 收件地址所在的区或县
+ * @param detail 业务详情
+ */
 public record ShopReturnProfileVO(
     /** 店铺退货联系人的姓名。 */
     String contactName,

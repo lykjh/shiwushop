@@ -5,8 +5,9 @@ import com.shiwushop.trade.vo.cart.CartItemVO;
 
 import java.util.List;
 
+/** 维护买家本人的购物车项目与数量。 */
 public interface CartService {
-    /** 添加一个 SKU 到当前用户购物车；重复添加返回冲突。 */
+    /** 校验 SKU 可售性和累计购买数量后添加到购物车；同一 SKU 已存在时累加数量。 */
     CartItemVO add(Long userId, CartAddDTO dto);
 
     /** 查询当前用户购物车中的项目及最新商品信息。 */

@@ -29,11 +29,17 @@ import java.util.List;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class OrderServiceImpl implements OrderService {
+    /** 读写订单、付款和履约状态，并提供取消与到期任务查询。 */
     private final OrderMapper orderMapper;
+    /** 读取订单明细、优惠分摊和会员权益核对所需的数据。 */
     private final OrderItemMapper orderItemMapper;
+    /** 处理店铺的公开读取、管理及归属变更。 */
     private final ShopService shopService;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accountAccess;
+    /** 商家归属检查。 */
     private final MerchantShopAccess merchantShopAccess;
+    /** 加密和解密业务私密字段。 */
     private final PrivacyCipher privacyCipher;
 
     /** 仅向订单买家返回详情；通过归属检查后才解密下单时的收货快照。 */

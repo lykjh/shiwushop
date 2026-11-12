@@ -12,9 +12,13 @@ import java.util.Map;
 @Component
 public class RegisterRateLimiter {
 
+    /** 使用 Redis 执行令牌桶和风控次数限制。 */
     private final RateLimiter limiter;
+    /** 注册限流令牌桶的 Redis 键前缀。 */
     private final String keyPrefix;
+    /** 注册入口限流令牌每秒补充的数量。 */
     private final long tokensPerSecond;
+    /** 注册入口令牌桶的容量，决定允许的短时突发请求数。 */
     private final long burst;
 
     /** 读取注册入口的令牌补充速率和突发容量，并拒绝无效配置。 */

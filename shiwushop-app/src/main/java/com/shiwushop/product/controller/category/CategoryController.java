@@ -15,6 +15,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class CategoryController {
 
+    /** 维护商品分类树并提供可见分类的导航和详情。 */
     private final CategoryService categoryService;
 
     /** 按 ID 查询公开分类的详情；分类不存在或不可见时由服务层处理。 */

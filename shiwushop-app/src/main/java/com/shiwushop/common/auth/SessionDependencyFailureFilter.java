@@ -27,6 +27,7 @@ import java.util.Map;
 @Order(SessionRepositoryFilter.DEFAULT_ORDER - 1)
 @RequiredArgsConstructor
 public class SessionDependencyFailureFilter extends OncePerRequestFilter {
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper json;
 
     /** 依赖不可用时受控返回 503；普通业务异常仍由原处理链负责。 */

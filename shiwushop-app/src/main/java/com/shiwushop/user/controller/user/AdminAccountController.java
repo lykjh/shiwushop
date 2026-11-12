@@ -21,7 +21,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/admin/users")
 @RequiredArgsConstructor
 public class AdminAccountController {
+    /** 查询管理员可查看的账号资料。 */
     private final AdminAccountQueryService accounts;
+    /** 处理管理员对账号状态的变更。 */
     private final AdminAccountStatusService statuses;
 
     /** 平台管理员按 ID 查询最小账号状态。 */

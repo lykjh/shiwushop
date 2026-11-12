@@ -22,10 +22,15 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class MarketingBargainHelpServiceImpl implements MarketingBargainHelpService {
+    /** 保存助力额度、砍价进度及助力明细。 */
     private final MarketingBargainHelpMapper mapper;
+    /** 公共设施只请求权限判断。 */
     private final AccountSecurity security;
+    /** 查询和初始化会员账户，提供等级、成长值与积分明细。 */
     private final MemberAccountService members;
+    /** 提供营销功能开关。 */
     private final MarketingSettings settings;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     @Override

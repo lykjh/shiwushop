@@ -59,18 +59,31 @@ public class OrderPaymentServiceImpl implements OrderPaymentService {
     // Longer than a single query/close/cancel sequence with configured SDK timeouts.
     /** 超时未付款订单关单任务的认领租期。 */
     private static final Duration EXPIRY_CLAIM_LEASE = Duration.ofMinutes(2);
+    /** 记录本轮是否先处理主动取消，使主动取消与到期关闭交替优先。 */
     private final AtomicBoolean cancellationFirst = new AtomicBoolean();
+    /** 读写订单、付款和履约状态，并提供取消与到期任务查询。 */
     private final OrderMapper orderMapper;
+    /** 读取订单明细、优惠分摊和会员权益核对所需的数据。 */
     private final OrderItemMapper orderItemMapper;
+    /** 保存订单支付尝试、二维码租约和模拟付款审计。 */
     private final PaymentAttemptMapper paymentMapper;
+    /** 封装支付宝支付下单、交易查询和关闭等渠道操作。 */
     private final AlipayGateway gateway;
+    /** 库存、流水和销量由商品模块维护，加入下单、取消或退款的现有事务。 */
     private final ProductStockService stock;
+    /** 管理业务读写所使用的数据库事务。 */
     private final PlatformTransactionManager transactionManager;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accountAccess;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
+    /** 所有权益写入加入调用方事务。 */
     private final MemberRewardService memberRewards;
+    /** 由持有订单锁的调用方在同一事务内调用。 */
     private final MarketingOrderSettlement promotions;
+    /** 处理买家的售后申请、退货，以及商家和平台的审核与退款。 */
     private final com.shiwushop.aftersale.service.AfterSaleService afterSales;
+    /** 支付和退款批处理每轮扫描的时间预算，单位为毫秒，默认 20000。 */
     @Value("${shop.payment.scan-budget-ms:20000}")
     private long scanBudgetMillis = 20000;
 
@@ -250,6 +263,13 @@ public class OrderPaymentServiceImpl implements OrderPaymentService {
         return new QrCheckout(qrCode.value(), latest.getAmount(), order.getPayExpiresAt(), null, false);
     }
 
+    /**
+     * @param qrCode 供支付页面展示的二维码内容
+     * @param amount 本次操作涉及的金额，单位为元
+     * @param payExpiresAt 订单允许完成付款的截止时间
+     * @param token 当前认领、游标或验证过程使用的令牌
+     * @param recover 是否需要执行恢复处理
+     */
     private record QrCheckout(String qrCode, BigDecimal amount, LocalDateTime payExpiresAt,
                               String token, boolean recover) {
     }

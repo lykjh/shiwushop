@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class OrderController {
 
+    /** 提供买家和商家各自权限内的订单列表与详情。 */
     private final OrderService orderService;
 
     /** 读取当前买家的指定订单详情；订单归属由服务层确认。 */

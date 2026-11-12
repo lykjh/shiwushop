@@ -73,23 +73,41 @@ import java.util.HexFormat;
 @Service
 @RequiredArgsConstructor
 public class ProductServiceImpl implements ProductService {
+    /** 读写商品、品牌关系和销量，并查询公开商品列表。 */
     private final ProductMapper productMapper;
+    /** 读写商品 SKU，并提供受库存条件约束的数量更新。 */
     private final SkuMapper skuMapper;
+    /** 保存和查询 SKU 的各类库存增减流水。 */
     private final InventoryMovementMapper inventoryMovementMapper;
+    /** 商家归属检查。 */
     private final MerchantShopAccess merchantShopAccess;
+    /** 处理店铺的公开读取、管理及归属变更。 */
     private final ShopService shopService;
+    /** 保存商品上架申请及其审核修订版本。 */
     private final ProductListingSubmissionMapper listingSubmissions;
+    /** 保存商品详情页展示的参数名称、取值和顺序。 */
     private final ProductDisplayAttributeMapper displayAttributes;
+    /** 校验媒体的所有者、用途和可引用状态。 */
     private final MediaAssetAccess mediaAssetAccess;
+    /** 读写商品品牌，并按商品分类提供公开品牌列表。 */
     private final BrandMapper brandMapper;
+    /** 持久化商品关联的图片和封面设置。 */
     private final ProductImageMapper productImageMapper;
+    /** 维护商品分类树并提供可见分类的导航和详情。 */
     private final CategoryService categoryService;
+    /** 持久化商品的规格维度，例如颜色或容量。 */
     private final ProductOptionMapper optionMapper;
+    /** 持久化商品规格维度下的可选值。 */
     private final ProductOptionValueMapper valueMapper;
+    /** 保存 SKU 与商品规格选项值之间的关联。 */
     private final SkuOptionValueMapper skuOptionValueMapper;
+    /** 保存物流与搜索的待投递事件、认领租约和处理进度。 */
     private final OutboxEventMapper outboxEventMapper;
+    /** 读取商品规格及其关联选项值。 */
     private final ProductOptionReader optionReader;
+    /** 修改 SKU 价格时逐项检查生效的价格约束。 */
     private final List<SkuPriceConstraint> priceConstraints;
+    /** 供商品归档流程核对尚未完成的营销承诺。 */
     private final ProductArchiveConstraint marketingActivities;
 
     /** 将商品变化写入事务发件箱；事件写入失败时回滚商品变更，避免搜索索引漏更新。 */
@@ -120,7 +138,10 @@ public class ProductServiceImpl implements ProductService {
         return new OwnedProduct(product, shop);
     }
 
-    /** 同时保存通过归属校验的商品和店铺，供上架等操作复用。 */
+    /** 同时保存通过归属校验的商品和店铺，供上架等操作复用。
+     * @param product 关联的商品信息
+     * @param shop 关联的店铺信息
+     */
     private record OwnedProduct(Product product, Shop shop) {
     }
 

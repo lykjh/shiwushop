@@ -16,7 +16,9 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 public class MarketingSkuPriceConstraint implements SkuPriceConstraint {
+    /** 管理活动版本、适用商品、优惠规则、预算提案和审核记录的持久化。 */
     private final MarketingActivityMapper mapper;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     @Override

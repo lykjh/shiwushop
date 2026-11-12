@@ -8,6 +8,7 @@ import com.shiwushop.product.vo.category.CategoryVO;
 
 import java.util.List;
 
+/** 维护商品分类树并提供可见分类的导航和详情。 */
 public interface CategoryService {
     /** 创建分类并检查其父分类与层级约束。 */
     CategoryVO create(CategoryCreateDTO dto);

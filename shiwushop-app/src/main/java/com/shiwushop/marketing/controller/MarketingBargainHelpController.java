@@ -18,8 +18,11 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @RequestMapping("/marketing/bargains")
 public class MarketingBargainHelpController {
+    /** 处理已登录用户对砍价单的助力。 */
     private final MarketingBargainHelpService bargains;
+    /** 查询砍价单的公开信息及本人参与记录。 */
     private final MarketingBargainQueryService queries;
+    /** 为买家发起砍价活动并登记参与记录。 */
     private final MarketingBargainStartService starts;
 
     @PostMapping

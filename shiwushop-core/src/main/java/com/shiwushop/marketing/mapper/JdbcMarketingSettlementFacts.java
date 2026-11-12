@@ -9,6 +9,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 @RequiredArgsConstructor
 public class JdbcMarketingSettlementFacts implements MarketingSettlementFacts {
+    /** 使用当前数据库连接执行 SQL 和映射结果。 */
     private final JdbcTemplate jdbc;
 
     @Override

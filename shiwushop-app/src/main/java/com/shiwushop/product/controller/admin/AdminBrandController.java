@@ -20,7 +20,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class AdminBrandController {
 
+    /** 维护商品品牌并提供公开品牌查询。 */
     private final BrandService brandService;
+    /** 从当前登录请求核验管理权限。 */
     private final AdminAuth adminAuth;
 
     /** 管理员创建品牌，并记录创建操作人。 */

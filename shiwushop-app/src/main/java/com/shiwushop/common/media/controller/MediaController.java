@@ -23,7 +23,9 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/media")
 @RequiredArgsConstructor
 public class MediaController {
+    /** 上传图片并返回资源 ID。 */
     private final MediaService uploadService;
+    /** 读取图片前校验所有者或公开引用，不参与上传和重新编码。 */
     private final MediaReadService readService;
 
     /**
@@ -63,6 +65,9 @@ public class MediaController {
                 .body(image.resource());
     }
 
+    /**
+     * @param id 媒体文件 ID
+     */
     public record Uploaded(
         /** 新上传的媒体资源 ID。 */
         Long id

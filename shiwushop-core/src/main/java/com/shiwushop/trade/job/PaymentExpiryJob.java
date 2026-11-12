@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class PaymentExpiryJob {
+    /** 编排订单支付、支付结果核对、取消与超时处理。 */
     private final OrderPaymentService paymentService;
 
     /** 定期委托支付服务核对到期未付款订单。 */

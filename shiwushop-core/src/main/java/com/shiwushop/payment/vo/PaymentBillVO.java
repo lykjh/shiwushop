@@ -5,6 +5,19 @@ import com.shiwushop.payment.entity.PaymentBill;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
+/**
+ * @param id 支付账单 ID
+ * @param channel 支付或发起业务所用的渠道代码
+ * @param appId 渠道应用 ID
+ * @param sellerId 支付渠道的收款商户 ID
+ * @param billType 渠道账单的类型
+ * @param billDate 渠道账单对应的业务日期
+ * @param sha256 文件内容或数据的 SHA-256 摘要
+ * @param byteSize 文件的大小，单位为字节
+ * @param status 支付账单当前的状态
+ * @param downloadedBy 下载账单的用户 ID
+ * @param downloadedAt 账单文件的下载时间
+ */
 public record PaymentBillVO(
     /** 渠道账单 ID。 */
     Long id,

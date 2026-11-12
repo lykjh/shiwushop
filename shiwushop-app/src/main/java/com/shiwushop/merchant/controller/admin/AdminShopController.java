@@ -20,7 +20,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class AdminShopController {
 
+    /** 处理店铺的公开读取、管理及归属变更。 */
     private final ShopService shopService;
+    /** 从当前登录请求核验管理权限。 */
     private final AdminAuth adminAuth;
 
     /** 管理员创建店铺，并将管理员 ID 传给服务层记录操作人。 */

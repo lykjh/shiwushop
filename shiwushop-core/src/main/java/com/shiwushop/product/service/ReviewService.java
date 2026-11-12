@@ -6,6 +6,7 @@ import com.shiwushop.product.dto.review.ReviewReportDTO;
 import com.shiwushop.product.dto.review.ReviewReportDecisionDTO;
 import com.shiwushop.product.vo.review.PendingReviewReportPageVO;
 
+/** 处理买家评价和追评，以及评价举报、审核与退款后的评分调整。 */
 public interface ReviewService {
     /** 全额退款后在评价锁下扣减一次评分汇总，与退款状态共用事务。 */
     void excludeFullyRefunded(Long orderItemId, long refundedQuantity, int orderedQuantity);

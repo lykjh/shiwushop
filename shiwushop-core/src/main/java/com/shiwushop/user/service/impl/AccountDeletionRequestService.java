@@ -17,8 +17,11 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class AccountDeletionRequestService implements AccountTradeGate {
+    /** 持久化登录账号状态、密码哈希和会话鉴权版本。 */
     private final UserAccountMapper accounts;
+    /** 保存账号注销申请、撤回期限和处理状态。 */
     private final AccountDeletionRequestMapper requests;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     @Transactional(timeout = 30)

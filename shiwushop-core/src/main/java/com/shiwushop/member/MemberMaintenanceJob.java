@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 @ConditionalOnProperty(name = "shop.member.enabled", havingValue = "true")
 public class MemberMaintenanceJob {
+    /** 为维护任务提供会员初始化和过期积分处理。 */
     private final MemberMaintenanceService maintenance;
 
     @Scheduled(fixedDelayString = "${shop.member.scan-delay-ms:60000}")

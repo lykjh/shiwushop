@@ -16,8 +16,11 @@ import java.time.ZoneOffset;
 @Service
 @RequiredArgsConstructor
 public class MarketingGroupPublicServiceImpl implements MarketingGroupPublicService {
+    /** 查询可公开拼团及推进到期未成团记录。 */
     private final MarketingGroupMapper mapper;
+    /** 提供营销功能开关。 */
     private final MarketingSettings settings;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     @Override

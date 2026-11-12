@@ -16,8 +16,11 @@ import java.time.ZoneOffset;
 @Service
 @RequiredArgsConstructor
 public class MarketingPointProductServiceImpl implements MarketingPointProductService {
+    /** 读取可积分兑换商品及其库存与兑换条件。 */
     private final MarketingPointProductMapper mapper;
+    /** 提供营销功能开关。 */
     private final MarketingSettings settings;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     @Override

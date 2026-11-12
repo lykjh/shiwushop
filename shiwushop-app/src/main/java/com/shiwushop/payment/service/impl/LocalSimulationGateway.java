@@ -16,7 +16,9 @@ import java.util.Map;
 /** 默认模拟渠道；所有状态读取既有 MySQL 记录，不保存内存付款状态或调用资金接口。 */
 @Component
 public class LocalSimulationGateway implements AlipayGateway, RefundGateway {
+    /** 保存订单支付尝试、二维码租约和模拟付款审计。 */
     private final PaymentAttemptMapper payments;
+    /** 使用当前数据库连接执行 SQL 和映射结果。 */
     private final JdbcTemplate jdbc;
 
     public LocalSimulationGateway(PaymentAttemptMapper payments, JdbcTemplate jdbc) {

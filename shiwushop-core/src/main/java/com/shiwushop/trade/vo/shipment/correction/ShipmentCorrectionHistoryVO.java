@@ -2,6 +2,19 @@ package com.shiwushop.trade.vo.shipment.correction;
 
 import java.time.LocalDateTime;
 
+/**
+ * @param id 运单更正申请 ID
+ * @param originalVersion 业务变更开始前的记录版本
+ * @param oldCarrierName 更正前保存的承运商名称
+ * @param oldTrackingNo 更正前保存的物流单号
+ * @param newCarrierName 申请更正后的承运商名称
+ * @param newTrackingNo 申请更正后的物流单号
+ * @param reason 运单更正申请此次处理或状态变化的原因
+ * @param requestedBy 提交本次申请的用户 ID
+ * @param requestedAt 申请发起的时间
+ * @param decidedBy 作出审核决定的用户 ID
+ * @param decidedAt 审核决定的记录时间
+ */
 public record ShipmentCorrectionHistoryVO(
     /** 当前记录 ID。 */
     Long id,

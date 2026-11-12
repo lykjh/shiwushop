@@ -6,6 +6,18 @@ import java.time.ZoneOffset;
 
 import com.shiwushop.member.model.MemberGrowthEntry;
 
+/**
+ * @param id 成长流水 ID
+ * @param eventKind 流水或任务事件的业务类型
+ * @param orderItemId 订单明细项 ID
+ * @param afterSaleCaseId 售后申请 ID
+ * @param deltaAmount 本次调整的金额或成长值变化量
+ * @param balanceAfter 本次操作后的余额
+ * @param oldLevelCode 调整前的会员等级代码
+ * @param newLevelCode 调整后的会员等级代码
+ * @param createdAt 记录的创建时间
+ * @param reason 成长流水此次处理或状态变化的原因
+ */
 public record MemberGrowthEntryVO(
     /** 成长账本流水 ID。 */
     Long id,

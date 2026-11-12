@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @RequestMapping("/marketing")
 public class MarketingGroupPublicController {
+    /** 查询买家可加入的拼团及公开团单详情。 */
     private final MarketingGroupPublicService groups;
 
     @GetMapping("/activities/{activityId}/groups")

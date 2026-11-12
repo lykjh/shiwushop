@@ -15,10 +15,15 @@ import java.util.*;
 @Component
 @RequiredArgsConstructor
 class CouponIssuance {
+    /** 保存发券义务、买家券、领券额度和兑换码。 */
     private final MarketingCouponMapper mapper;
+    /** 管理活动版本、适用商品、优惠规则、预算提案和审核记录的持久化。 */
     private final MarketingActivityMapper activities;
+    /** 提供活动预算、余额调整和审计的数据库操作。 */
     private final MarketingBudgetMapper budgets;
+    /** 为优惠券管理各承担方的预算占用与释放。 */
     private final CouponBudgetCommitments commitments;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock clock;
 
     private LocalDateTime now() {

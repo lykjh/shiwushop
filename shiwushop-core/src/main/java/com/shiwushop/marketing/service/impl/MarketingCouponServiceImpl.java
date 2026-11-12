@@ -25,15 +25,25 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class MarketingCouponServiceImpl implements MarketingCouponService {
+    /** 保存发券义务、买家券、领券额度和兑换码。 */
     private final MarketingCouponMapper mapper;
+    /** 管理活动版本、适用商品、优惠规则、预算提案和审核记录的持久化。 */
     private final MarketingActivityMapper activities;
+    /** 执行优惠券发放并写入发券结果。 */
     private final CouponIssuance issuance;
+    /** 为优惠券管理各承担方的预算占用与释放。 */
     private final CouponBudgetCommitments commitments;
+    /** 查询和初始化会员账户，提供等级、成长值与积分明细。 */
     private final MemberAccountService members;
+    /** 公共设施只请求权限判断。 */
     private final AccountSecurity security;
+    /** 提供营销功能开关。 */
     private final MarketingSettings settings;
+    /** 计算活动草稿及请求内容的摘要，供幂等核对。 */
     private final ActivityContentHash hash;
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper json;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     private LocalDateTime now() {

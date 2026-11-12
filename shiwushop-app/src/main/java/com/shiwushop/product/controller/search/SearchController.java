@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/search")
 @RequiredArgsConstructor
 public class SearchController {
+    /** 查询商品发现列表并核对搜索结果当前的商品状态。 */
     private final DiscoveryService discovery;
 
     /** 根据用户输入的关键词返回搜索建议，供输入框联想使用。 */

@@ -20,7 +20,9 @@ public class PrivacyCipher {
     private static final int IV_BYTES = 12;
     /** AES-GCM 认证标签长度，单位为位，用于检测密文篡改。 */
     private static final int TAG_BITS = 128;
+    /** 生成加密操作所需的随机数，例如每次加密使用的随机初始向量。 */
     private final SecureRandom random = new SecureRandom();
+    /** 用于地址等私密资料加密的 Base64 密钥配置。 */
     private final String keyBase64;
 
     /** 保存配置中的 Base64 密钥；实际加解密时再验证密钥是否存在及长度。 */

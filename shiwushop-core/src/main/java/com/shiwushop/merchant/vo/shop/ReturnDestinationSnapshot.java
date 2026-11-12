@@ -1,5 +1,15 @@
 package com.shiwushop.merchant.vo.shop;
 
+/**
+ * @param shopId 店铺 ID
+ * @param keyVersion 加密或摘要所用密钥的版本
+ * @param consigneeCiphertext 加密后的收货人姓名
+ * @param phoneCiphertext 加密保存的手机号
+ * @param province 收件地址所在的省级行政区
+ * @param city 收件地址所在的市
+ * @param district 收件地址所在的区或县
+ * @param detailCiphertext 加密后的详细地址
+ */
 public record ReturnDestinationSnapshot(
     /** 所属店铺 ID。 */
     Long shopId,

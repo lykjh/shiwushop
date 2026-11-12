@@ -20,6 +20,7 @@ import com.shiwushop.product.vo.sku.SkuStatusVO;
 
 import java.util.List;
 
+/** 管理商家商品资料、SKU、展示参数及商品送审状态。 */
 public interface ProductService {
     /** 商家在所属店铺创建商品草稿。 */
     MerchantProductVO createDraft(Long userId, MerchantProductCreateDTO dto);
@@ -40,18 +41,24 @@ public interface ProductService {
     /** 为商家商品创建一种新的 SKU 规格组合。 */
     MerchantSkuVO createMerchantSku(Long userId, Long productId, MerchantSkuCreateDTO dto);
 
+    /** 锁住店铺、商品、SKU后切换停售；库存和旧订单快照不改变。 */
     SkuStatusVO updateSkuStatus(Long userId, Long productId, Long skuId, String status);
 
     /** 校验上架条件并切换商家商品的展示状态。 */
     ProductStatusVO updateMerchantProductStatus(Long userId, Long productId, ProductStatusUpdateDTO dto);
 
+    /** 店铺与商品行锁将新建承诺串行化；当前读检查未付订单和营销剩余责任。 */
     ProductStatusVO archive(Long userId, Long productId, Long revision);
 
+    /** 将已归档商品恢复为草稿，递增修订并写入搜索刷新事件。 */
     ProductStatusVO restore(Long userId, Long productId);
 
+    /** 提交精确修订号；待审商品不允许编辑，批准前仍保持公开隔离。 */
     ProductListingVO submitListing(Long userId, Long productId, Long revision);
+    /** 审批先锁店铺再锁商品和提交行，只能决定该精确修订号。 */
     ProductListingVO decideListing(Long reviewerId, Long productId, ProductListingDecisionDTO decision);
 
+    /** 展示参数整组替换，仅改变待审资料版本，不触及销售规格、价格或库存。 */
     List<DisplayAttributeVO> replaceDisplayAttributes(Long userId, Long productId, ProductDisplayAttributesDTO request);
 
     /** 返回商家管理页所需的商品、规格与 SKU 详情。 */

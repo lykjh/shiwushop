@@ -17,6 +17,7 @@ import java.util.List;
 @RequiredArgsConstructor
 @RequestMapping("/admin/marketing")
 public class MarketingCouponAdministrationController {
+    /** 处理领券、兑换、平台补偿发券及优惠券到期。 */
     private final MarketingCouponService coupons;
 
     @PostMapping("/coupon-rules/{id}/grants")

@@ -8,6 +8,11 @@ import java.time.ZoneOffset;
 import java.math.BigDecimal;
 import java.util.List;
 
+/**
+ * @param orders 订单记录或本次选中的订单集合
+ * @param totalAmount 当前订单或账单的金额合计，单位为元
+ * @param totalPointUnits 当前业务涉及的积分最小单位总数
+ */
 public record CheckoutVO(
     /** 本次处理的订单列表。 */
     List<PlacedOrder> orders,
@@ -16,6 +21,20 @@ public record CheckoutVO(
     /** 本次结算应付的积分最小单位总数；100 单位为 1 积分。 */
     long totalPointUnits
 ) {
+    /**
+     * @param id 订单 ID
+     * @param shopId 店铺 ID
+     * @param totalAmount 当前订单或账单的金额合计，单位为元
+     * @param status 订单当前的状态
+     * @param businessType 普通、秒杀、拼团、砍价或积分兑换等交易类型
+     * @param settlementKind 订单采用现金、零现金或积分等结算方式
+     * @param fulfillmentState 决定订单是否允许继续履约的状态
+     * @param participationId 营销活动参与记录 ID
+     * @param groupId 拼团单 ID
+     * @param bargainId 砍价单 ID
+     * @param pointUnits 积分最小单位数，100 单位为 1 积分
+     * @param payExpiresAt 订单允许完成付款的截止时间
+     */
     public record PlacedOrder(
         /** 订单 ID。 */
         Long id,

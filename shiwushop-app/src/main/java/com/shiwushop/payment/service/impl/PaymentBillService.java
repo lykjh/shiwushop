@@ -31,13 +31,20 @@ import java.util.UUID;
 public class PaymentBillService {
     /** 本类日志记录器，供业务事件或故障诊断使用。 */
     private static final Logger log = LoggerFactory.getLogger(PaymentBillService.class);
+    /** 保存渠道账单文件和账单日的元数据。 */
     private final PaymentBillMapper bills;
+    /** 已配置支付宝客户端获取当日业务账单地址。 */
     private final BillDownloadGateway gateway;
+    /** 从可信账单地址下载文件并限制响应体大小。 */
     private final BillFileDownloader downloader;
+    /** 管理业务读写所使用的数据库事务。 */
     private final PlatformTransactionManager transactions;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
+    /** 本地支付渠道账单文件的存储根目录，默认 ./local-data/payment-bills。 */
     @Value("${shop.payment.bill-root:./local-data/payment-bills}")
     private String storageRoot;
+    /** 单个支付渠道账单文件允许的最大大小，单位为字节，默认 10485760。 */
     @Value("${shop.payment.bill-max-bytes:10485760}")
     private long maxBytes = 10485760;
 

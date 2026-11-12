@@ -6,6 +6,21 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
+/**
+ * @param id 售后申请 ID
+ * @param orderId 订单 ID
+ * @param type 售后申请的类型代码
+ * @param status 售后申请当前的状态
+ * @param reason 售后申请此次处理或状态变化的原因
+ * @param refundAmount 当前申请或渠道确认的退款金额，单位为元
+ * @param requestedAt 申请发起的时间
+ * @param finishedAt 业务处理结束的时间
+ * @param reviewReason 审核意见或拒绝原因
+ * @param items 当前返回的明细列表
+ * @param returnShipment 买家寄回商品时填写的退货运单
+ * @param refund 关联的退款记录
+ * @param returnDestination 退货时应使用的收件信息
+ */
 public record AfterSaleVO(
     /** 当前记录 ID。 */
     Long id,
@@ -34,6 +49,11 @@ public record AfterSaleVO(
     /** 售后使用的退货地址快照。 */
     ReturnDestinationVO returnDestination
 ) {
+    /**
+     * @param orderItemId 订单明细项 ID
+     * @param quantity 当前订单项、发货项或商品操作的件数
+     * @param refundAmount 当前申请或渠道确认的退款金额，单位为元
+     */
     public record Item(
         /** 关联订单明细 ID。 */
         Long orderItemId,
@@ -44,6 +64,12 @@ public record AfterSaleVO(
     ) {
     }
 
+    /**
+     * @param carrierName 运单上的承运商名称
+     * @param trackingNo 承运商提供的物流单号
+     * @param sentAt 验证码或消息的发送时间
+     * @param receivedAt 物流记录确认收件的时间
+     */
     public record ReturnInfo(
         /** 物流承运商名称。 */
         String carrierName,
@@ -56,6 +82,12 @@ public record AfterSaleVO(
     ) {
     }
 
+    /**
+     * @param status 退款当前的状态
+     * @param outRequestNo 提交给支付渠道的商户退款请求号
+     * @param requestedAt 申请发起的时间
+     * @param resolvedAt 对账差异或业务异常被处理完成的时间
+     */
     public record RefundInfo(
         /** 退款尝试状态，取值见 RefundAttemptStatus。 */
         String status,

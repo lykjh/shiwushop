@@ -16,7 +16,9 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/admin/payment-reconciliation/issues")
 @RequiredArgsConstructor
 public class AdminReconciliationIssueController {
+    /** 从当前登录请求核验管理权限。 */
     private final AdminAuth auth;
+    /** 查询、认领和处理平台支付对账差异。 */
     private final ReconciliationIssueService service;
 
     /** 按 ID 游标读取差异。 */

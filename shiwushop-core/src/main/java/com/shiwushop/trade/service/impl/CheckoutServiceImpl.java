@@ -54,21 +54,37 @@ import java.util.*;
 public class CheckoutServiceImpl implements CheckoutService {
     /** 下单业务错误附加数据中的原因码字段名。 */
     private static final String REASON = "reason";
+    /** 在新交易入口检查账号是否仍允许发起交易。 */
     private final AccountTradeGate accountTradeGate;
+    /** 读写买家购物车项目，并按用户归属锁定待修改的记录。 */
     private final CartItemMapper cartItemMapper;
+    /** 保存结算请求的幂等状态及它创建的订单。 */
     private final CheckoutRequestMapper checkoutRequestMapper;
+    /** 读取订单明细、优惠分摊和会员权益核对所需的数据。 */
     private final OrderItemMapper orderItemMapper;
+    /** 读写订单、付款和履约状态，并提供取消与到期任务查询。 */
     private final OrderMapper orderMapper;
+    /** 加密和解密业务私密字段。 */
     private final PrivacyCipher privacyCipher;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
+    /** 管理买家本人的加密收货地址和默认地址，并向结算提供地址资料。 */
     private final AddressService addresses;
+    /** 交易使用的商品快照、规格和可售性。 */
     private final TradingProductService products;
+    /** 库存、流水和销量由商品模块维护，加入下单、取消或退款的现有事务。 */
     private final ProductStockService stock;
+    /** 处理店铺的公开读取、管理及归属变更。 */
     private final ShopService shops;
+    /** 所有权益写入加入调用方事务。 */
     private final MemberRewardService memberRewards;
+    /** 提供营销功能开关。 */
     private final MarketingSettings marketing;
+    /** 计算活动草稿及请求内容的摘要，供幂等核对。 */
     private final ActivityContentHash contentHash;
+    /** 计算会员价、活动优惠、优惠券及各方承担金额。 */
     private final MarketingPricingService pricing;
+    /** 由持有订单锁的调用方在同一事务内调用。 */
     private final MarketingOrderSettlement settlement;
 
     private String promotionRequest(String quoteHash, List<ShopChoice> choices) {
@@ -494,6 +510,11 @@ public class CheckoutServiceImpl implements CheckoutService {
             shops.lockById(shopId);
     }
 
+    /**
+     * @param item 当前处理的一项业务明细
+     * @param sku 商品的具体销售规格记录
+     * @param product 关联的商品信息
+     */
     private record CheckoutLine(CartItem item, Sku sku, Product product) {
     }
 }

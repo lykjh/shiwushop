@@ -19,8 +19,11 @@ import java.util.Map;
 @Slf4j
 @Component
 public class SearchGateway {
+    /** 向 OpenSearch 发送请求的 HTTP 客户端，连接超时为 2 秒。 */
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper json;
+    /** OpenSearch 的访问地址，默认是本机 19200 端口。 */
     private final String baseUrl;
 
     /** 配置搜索服务地址；HTTP 客户端使用固定连接超时。 */

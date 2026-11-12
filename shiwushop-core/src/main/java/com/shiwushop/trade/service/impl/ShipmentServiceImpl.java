@@ -38,15 +38,25 @@ public class ShipmentServiceImpl implements ShipmentService {
     /** 包裹发货后自动确认收货的期限，单位为天。 */
     private static final int AUTO_CONFIRM_DAYS = 10;
 
+    /** 读写订单包裹、收货状态和自动确认收货待处理数据。 */
     private final ShipmentMapper shipmentMapper;
+    /** 保存包裹明细，并按退款结果核算应发和已收件数。 */
     private final ShipmentItemMapper shipmentItems;
+    /** 读写订单、付款和履约状态，并提供取消与到期任务查询。 */
     private final OrderMapper orderMapper;
+    /** 读取订单明细、优惠分摊和会员权益核对所需的数据。 */
     private final OrderItemMapper orderItems;
+    /** 保存物流与搜索的待投递事件、认领租约和处理进度。 */
     private final OutboxEventMapper outboxEventMapper;
+    /** 保存发货、收货及运单相关操作的审计事件。 */
     private final ShipmentAuditMapper auditMapper;
+    /** 商家归属检查。 */
     private final MerchantShopAccess merchantShopAccess;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accountAccess;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
+    /** 所有权益写入加入调用方事务。 */
     private final MemberRewardService memberRewards;
 
     /** 旧入口只发一个包裹；重复相同运单返回原记录，多包裹改走指定件数入口。 */

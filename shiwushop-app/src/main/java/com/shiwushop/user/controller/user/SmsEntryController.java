@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/users/sms/entry")
 @RequiredArgsConstructor
 public class SmsEntryController {
+    /** 处理手机号验证码登录和首次使用手机号时的账号注册。 */
     private final SmsEntryService entry;
 
     /** 发送响应不揭露手机号是否已绑定。 */

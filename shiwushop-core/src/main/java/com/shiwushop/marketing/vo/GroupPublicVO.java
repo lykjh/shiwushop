@@ -3,6 +3,19 @@ package com.shiwushop.marketing.vo;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+/**
+ * @param id 拼团单 ID
+ * @param activityId 营销活动 ID
+ * @param activitySkuId 活动 SKU ID
+ * @param skuId 商品 SKU ID
+ * @param status 拼团单当前的状态
+ * @param requiredMembers 拼团成功所需的已付款人数
+ * @param paidMembers 当前团单已付款的人数
+ * @param remainingSeats 当前拼团尚可预占的人数
+ * @param openedAt 业务记录从待处理进入开放状态的时间
+ * @param expiresAt 凭证、活动资格或记录的失效时间
+ * @param succeededAt 业务进入成功状态的时间
+ */
 public record GroupPublicVO(
     /** 当前记录 ID。 */
     long id,
@@ -27,6 +40,11 @@ public record GroupPublicVO(
     /** 拼团成功时间。 */
     OffsetDateTime succeededAt
 ) {
+    /**
+     * @param items 当前返回的明细列表
+     * @param hasMore 当前结果页之后是否还有记录
+     * @param nextAfterId 请求下一页时携带的 ID 游标
+     */
     public record Page(
         /** 当前对象的明细列表。 */
         List<GroupPublicVO> items,

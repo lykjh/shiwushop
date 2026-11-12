@@ -18,6 +18,7 @@ import java.util.List;
 @RequestMapping("/cart/items")
 @RequiredArgsConstructor
 public class CartController {
+    /** 维护买家本人的购物车项目与数量。 */
     private final CartService cartService;
 
     /** 将指定 SKU 和数量加入当前用户购物车；服务层检查商品可售状态。 */

@@ -19,10 +19,15 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 public class AfterSaleOrderServiceImpl implements AfterSaleOrderService {
+    /** 读写订单、付款和履约状态，并提供取消与到期任务查询。 */
     private final OrderMapper orders;
+    /** 读取订单明细、优惠分摊和会员权益核对所需的数据。 */
     private final OrderItemMapper items;
+    /** 读写订单包裹、收货状态和自动确认收货待处理数据。 */
     private final ShipmentMapper shipments;
+    /** 保存包裹明细，并按退款结果核算应发和已收件数。 */
     private final ShipmentItemMapper shipmentItems;
+    /** 保存订单支付尝试、二维码租约和模拟付款审计。 */
     private final PaymentAttemptMapper payments;
 
     @Override

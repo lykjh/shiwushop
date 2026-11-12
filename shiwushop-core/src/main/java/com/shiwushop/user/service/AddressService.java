@@ -9,6 +9,7 @@ import com.shiwushop.user.entity.address.Address;
 
 import java.time.LocalDateTime;
 
+/** 管理买家本人的加密收货地址和默认地址，并向结算提供地址资料。 */
 public interface AddressService {
     /** 结算读取本人有效地址；返回加密字段，禁止跨用户读取。 */
     Address forCheckout(Long userId, Long addressId);

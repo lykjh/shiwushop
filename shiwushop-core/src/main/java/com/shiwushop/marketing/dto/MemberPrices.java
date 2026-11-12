@@ -6,6 +6,11 @@ import jakarta.validation.constraints.*;
 
 import java.math.BigDecimal;
 
+/**
+ * @param silver 银卡会员适用的商品单价
+ * @param gold 金卡会员适用的商品单价
+ * @param platinum 白金卡会员适用的商品单价
+ */
 public record MemberPrices(
     /** 白银会员单价，单位元。 */
     @JsonProperty("SILVER") @NotNull @DecimalMin(value = "0", inclusive = false) @Digits(integer = 16, fraction = 2) BigDecimal silver,

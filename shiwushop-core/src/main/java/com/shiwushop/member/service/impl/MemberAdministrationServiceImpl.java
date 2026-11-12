@@ -29,13 +29,21 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 @RequiredArgsConstructor
 public class MemberAdministrationServiceImpl implements MemberAdministrationService {
+    /** 持久化会员账户、等级历史、成长账本、积分批次和奖励任务。 */
     private final MemberMapper mapper;
+    /** 查询和初始化会员账户，提供等级、成长值与积分明细。 */
     private final MemberAccountService accounts;
+    /** 登记成长值变化并按余额调整会员等级。 */
     private final MemberGrowthLedger ledger;
+    /** 入账、退款和过期共用一处账本写入。 */
     private final MemberPointLedger points;
+    /** 公共设施只请求权限判断。 */
     private final AccountSecurity security;
+    /** 提供会员功能开关和奖励开始时间。 */
     private final MemberSettings settings;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper objectMapper;
 
     @Override

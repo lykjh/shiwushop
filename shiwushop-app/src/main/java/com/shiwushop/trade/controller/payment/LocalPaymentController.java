@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiredArgsConstructor
 public class LocalPaymentController {
+    /** 编排订单支付、支付结果核对、取消与超时处理。 */
     private final OrderPaymentService payments;
 
     /** 无金额入参；确认金额从数据库读取，由原支付确认事务幂等入账。 */

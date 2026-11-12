@@ -13,8 +13,32 @@ import java.util.List;
 @Repository
 @RequiredArgsConstructor
 public class ManualSettlementMapper {
+    /** 使用当前数据库连接执行 SQL 和映射结果。 */
     private final JdbcTemplate jdbc;
 
+    /**
+     * @param id 人工结算 ID
+     * @param shopId 店铺 ID
+     * @param payeeUserId 结算款项的收款人用户 ID
+     * @param createdByUserId 创建记录的用户 ID
+     * @param requestKey 区分本次操作并支持重试核对的幂等请求键
+     * @param requestHash 用于识别同键请求内容的摘要
+     * @param status 人工结算当前的状态
+     * @param amount 本次操作涉及的金额，单位为元
+     * @param paidAmount 原交易或订单实际支付的金额，单位为元
+     * @param paidAt 实际支付发生的时间
+     * @param paymentMethod 实际完成付款所使用的方式
+     * @param externalReference 站外付款或其他外部记录的编号
+     * @param proofReference 证明付款或本次处理结果的凭据引用
+     * @param approvalKey 审批操作的幂等请求键
+     * @param processingKey 登记付款处理中的幂等请求键
+     * @param paymentKey 付款登记的幂等请求键
+     * @param paymentHash 用于识别同一付款登记请求的参数摘要
+     * @param voidKey 作废操作使用的幂等请求键
+     * @param voidReason 作废结算单的原因
+     * @param noPaymentEvidence 证明结算款项尚未实际支付的凭据
+     * @param createdAt 记录的创建时间
+     */
     public record Head(long id, long shopId, long payeeUserId, long createdByUserId, String requestKey,
                        byte[] requestHash, String status, BigDecimal amount, BigDecimal paidAmount,
                        LocalDateTime paidAt, String paymentMethod, String externalReference,
@@ -23,6 +47,21 @@ public class ManualSettlementMapper {
                        String noPaymentEvidence, LocalDateTime createdAt) {
     }
 
+    /**
+     * @param id 人工结算 ID
+     * @param settlementId 人工结算单 ID
+     * @param orderId 订单 ID
+     * @param ownerUserIdAtOrder 下单时冻结的店铺店主用户 ID
+     * @param ownershipEvidence 用于确认业务归属的证据
+     * @param cashPaid 现金实际支付金额，单位为元
+     * @param cashRefunded 现金退款金额，单位为元
+     * @param platformSubsidy 由平台承担的补贴金额
+     * @param platformReversal 已冲回的平台承担金额
+     * @param costPlatform 平台承担的权益成本
+     * @param costReversal 已冲回的权益成本
+     * @param payableAmount 扣除适用优惠后应付的金额，单位为元
+     * @param sourceHash 来源数据或请求的摘要
+     */
     public record Line(long id, long settlementId, long orderId, Long ownerUserIdAtOrder,
                        String ownershipEvidence, BigDecimal cashPaid, BigDecimal cashRefunded,
                        BigDecimal platformSubsidy, BigDecimal platformReversal,
@@ -30,6 +69,27 @@ public class ManualSettlementMapper {
                        byte[] sourceHash) {
     }
 
+    /**
+     * @param id 人工结算 ID
+     * @param settlementId 人工结算单 ID
+     * @param lineId 明细行的 ID
+     * @param sourceCaseId 触发本条记录的来源售后单 ID
+     * @param requestKey 区分本次操作并支持重试核对的幂等请求键
+     * @param requestHash 用于识别同键请求内容的摘要
+     * @param kind 当前动作、记录或来源的类型
+     * @param amountDelta 本次更正或调整的金额变化量
+     * @param proposedPayeeUserId 申请更正后的收款人用户 ID
+     * @param status 人工结算当前的状态
+     * @param reason 人工结算此次处理或状态变化的原因
+     * @param evidenceReference 人工核对所用的凭据引用
+     * @param createdAt 记录的创建时间
+     * @param reviewKey 审核操作使用的幂等请求键
+     * @param reviewedAt 审核决定的提交时间
+     * @param reviewEvidenceReference 审核时使用的证据引用
+     * @param replacementMethod 更正后的付款方式
+     * @param replacementExternalReference 更正后的外部付款编号
+     * @param replacementProofReference 更正后的付款凭据引用
+     */
     public record Adjustment(long id, long settlementId, Long lineId, Long sourceCaseId,
                              String requestKey, byte[] requestHash, String kind, BigDecimal amountDelta,
                              Long proposedPayeeUserId, String status, String reason,
@@ -39,9 +99,20 @@ public class ManualSettlementMapper {
                              String replacementExternalReference, String replacementProofReference) {
     }
 
+    /**
+     * @param id 支付交易 ID
+     * @param amount 本次操作涉及的金额，单位为元
+     */
     public record PaymentFact(long id, BigDecimal amount) {
     }
 
+    /**
+     * @param itemCount 明细记录的条数
+     * @param giftItems 本单涉及的赠品明细
+     * @param redeemItems 本次积分兑换的商品明细
+     * @param missingPayableItems 缺少应付金额快照的订单项数
+     * @param payableTotal 当前结算应付金额合计，单位为元
+     */
     public record ItemFacts(int itemCount, int giftItems, int redeemItems,
                             int missingPayableItems, BigDecimal payableTotal) {
     }

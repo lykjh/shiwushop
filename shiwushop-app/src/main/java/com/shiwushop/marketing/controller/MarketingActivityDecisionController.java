@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @RequestMapping("/admin/marketing/activities/{id}")
 public class MarketingActivityDecisionController {
+    /** 管理营销活动草稿、审批、商家协议和启停状态。 */
     private final MarketingActivityService activities;
 
     @PostMapping("/decision")

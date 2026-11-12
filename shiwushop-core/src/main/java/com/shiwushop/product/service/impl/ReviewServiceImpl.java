@@ -40,9 +40,13 @@ public class ReviewServiceImpl implements ReviewService {
         }
     }
 
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accounts;
+    /** 保存订单评价、公开评分汇总以及举报和审核记录。 */
     private final ProductReviewMapper reviews;
+    /** 校验媒体的所有者、用途和可引用状态。 */
     private final MediaAssetAccess media;
+    /** 保存物流与搜索的待投递事件、认领租约和处理进度。 */
     private final OutboxEventMapper outbox;
 
     /**

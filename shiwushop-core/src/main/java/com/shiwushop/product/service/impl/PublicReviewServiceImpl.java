@@ -20,6 +20,7 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class PublicReviewServiceImpl implements PublicReviewService {
+    /** 保存订单评价、公开评分汇总以及举报和审核记录。 */
     private final ProductReviewMapper reviews;
 
     /**

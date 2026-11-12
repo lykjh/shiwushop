@@ -4,6 +4,19 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+/**
+ * @param quoteHash 用于校验下单报价是否仍一致的摘要
+ * @param calculatedAt 本次报价或结算结果的计算时间
+ * @param businessType 普通、秒杀、拼团、砍价或积分兑换等交易类型
+ * @param memberLevelCode 当前或成交时对应的会员等级代码
+ * @param originalAmount 应用优惠前的原始金额，单位为元
+ * @param discountAmount 从原价中扣减的优惠金额，单位为元
+ * @param totalAmount 当前订单或账单的金额合计，单位为元
+ * @param totalPointUnits 当前业务涉及的积分最小单位总数
+ * @param shops 当前查询涉及的店铺列表
+ * @param couponCandidates 报价时可参与计算的优惠券
+ * @param rewardPreview 订单成交后预计获得的会员权益
+ */
 public record QuoteVO(
     /** 服务端报价指纹，下单时复核报价是否变化。 */
     String quoteHash,
@@ -28,6 +41,17 @@ public record QuoteVO(
     /** 本次报价的预计成长与积分。 */
     RewardPreview rewardPreview
 ) {
+    /**
+     * @param shopId 店铺 ID
+     * @param originalAmount 应用优惠前的原始金额，单位为元
+     * @param discountAmount 从原价中扣减的优惠金额，单位为元
+     * @param totalAmount 当前订单或账单的金额合计，单位为元
+     * @param pointUnits 积分最小单位数，100 单位为 1 积分
+     * @param selectedUserCouponId 本次结算明确选择的用户券 ID
+     * @param reductionActivityId 适用的满减活动 ID
+     * @param giftActivityId 提供赠品权益的活动 ID
+     * @param items 当前返回的明细列表
+     */
     public record Shop(
         /** 所属店铺 ID。 */
         Long shopId,
@@ -50,6 +74,18 @@ public record QuoteVO(
     ) {
     }
 
+    /**
+     * @param skuId 商品 SKU ID
+     * @param quantity 当前订单项、发货项或商品操作的件数
+     * @param itemKind 明细类型，例如普通销售项或赠品
+     * @param originalUnitPrice 应用活动或会员优惠前的商品单价
+     * @param unitPrice 单件商品的销售金额，单位为元
+     * @param lineAmount 当前商品明细按单价和件数计算的金额
+     * @param discountAmount 从原价中扣减的优惠金额，单位为元
+     * @param payableAmount 扣除适用优惠后应付的金额，单位为元
+     * @param activitySkuId 活动 SKU ID
+     * @param benefits 适用于该订单或商品的权益明细
+     */
     public record Item(
         /** 商品规格（SKU）ID。 */
         Long skuId,
@@ -74,6 +110,11 @@ public record QuoteVO(
     ) {
     }
 
+    /**
+     * @param activityId 营销活动 ID
+     * @param kind 当前动作、记录或来源的类型
+     * @param discountAmount 从原价中扣减的优惠金额，单位为元
+     */
     public record Benefit(
         /** 关联营销活动 ID。 */
         Long activityId,
@@ -84,6 +125,13 @@ public record QuoteVO(
     ) {
     }
 
+    /**
+     * @param userCouponId 发到用户账户中的优惠券 ID
+     * @param shopId 店铺 ID
+     * @param usable 当前用户是否可以使用该项权益
+     * @param reason 优惠券此次处理或状态变化的原因
+     * @param savingAmount 使用本项优惠可节省的金额，单位为元
+     */
     public record CouponCandidate(
         /** 用户持有的优惠券实例 ID。 */
         Long userCouponId,
@@ -98,6 +146,11 @@ public record QuoteVO(
     ) {
     }
 
+    /**
+     * @param pointUnits 积分最小单位数，100 单位为 1 积分
+     * @param growthAmount 当前已累计的成长值
+     * @param exclusionReason 该条记录被排除出处理范围的原因
+     */
     public record RewardPreview(
         /** 本次报价预计可获得的积分最小单位数；100 单位为 1 积分。 */
         long pointUnits,

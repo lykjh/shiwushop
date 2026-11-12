@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 public class PaymentController {
     /** 本类日志记录器，供业务事件或故障诊断使用。 */
     private static final Logger log = LoggerFactory.getLogger(PaymentController.class);
+    /** 编排订单支付、支付结果核对、取消与超时处理。 */
     private final OrderPaymentService paymentService;
     /** 支付宝异步通知校验或处理失败时返回的协议响应文本。 */
     private static final String ALIPAY_NOTIFY_FAILURE = "failure";

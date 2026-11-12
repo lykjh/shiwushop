@@ -13,6 +13,7 @@ import java.security.GeneralSecurityException;
 
 @Component
 public class PhoneLookup {
+    /** 计算手机号查找摘要所需的 Base64 密钥。 */
     private final String keyBase64;
 
     public PhoneLookup(@Value("${shop.sms.lookup-key-base64:}") String keyBase64) {

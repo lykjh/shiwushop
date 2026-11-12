@@ -19,8 +19,11 @@ import java.util.*;
 @Component
 @RequiredArgsConstructor
 class ProductOptionReader {
+    /** 持久化商品的规格维度，例如颜色或容量。 */
     private final ProductOptionMapper optionMapper;
+    /** 持久化商品规格维度下的可选值。 */
     private final ProductOptionValueMapper valueMapper;
+    /** 保存 SKU 与商品规格选项值之间的关联。 */
     private final SkuOptionValueMapper skuOptionValueMapper;
 
     /**

@@ -1,0 +1,12 @@
+# Activated only by the local Docker launcher; production/test defaults are unchanged.
+spring:
+  datasource:
+    url: jdbc:mysql://127.0.0.1:23316/shiwushop?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: shiwushop
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 26389
+shop:
+  shipment:
+    rocket-name-server: localhost:29876

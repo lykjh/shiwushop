@@ -77,27 +77,49 @@ public class AfterSaleServiceImpl implements AfterSaleService {
     private static final int APPLY_DAYS_AFTER_CONFIRM = 7;
     /** 退款对账任务的认领租期；到期后允许其他执行者接管。 */
     private static final Duration RECONCILE_CLAIM_LEASE = Duration.ofMinutes(2);
+    /** 查询并更新售后申请及其处理状态。 */
     private final AfterSaleCaseMapper cases;
+    /** 登记售后阶段期限，并处理到期后生成的平台待办。 */
     private final AfterSaleTimeoutService timeouts;
+    /** 持久化售后单使用的退货收件信息快照。 */
     private final ReturnDestinationMapper destinations;
+    /** 维护店铺退货资料，并为售后流程提供冻结的收件信息。 */
     private final ShopReturnProfileService returnProfiles;
+    /** 查询售后涉及的订单项，并核对已占用和已退款件数。 */
     private final AfterSaleItemMapper items;
+    /** 维护售后退货运单和商家收件记录。 */
     private final ReturnShipmentMapper returns;
+    /** 保存退款尝试、渠道结果及未决退款对账租约。 */
     private final RefundAttemptMapper refunds;
+    /** 保存售后操作审计和买家可读的售后时间线。 */
     private final AfterSaleAuditMapper audit;
+    /** 商家归属检查。 */
     private final MerchantShopAccess merchantAccess;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accountAccess;
+    /** 封装按原支付交易发起退款及核对退款结果的渠道能力。 */
     private final RefundGateway gateway;
+    /** 管理业务读写所使用的数据库事务。 */
     private final PlatformTransactionManager transactionManager;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock clock;
+    /** 售后所需的订单事实及支付依据。 */
     private final AfterSaleOrderService orderAccess;
+    /** 交易使用的商品快照、规格和可售性。 */
     private final TradingProductService products;
+    /** 库存、流水和销量由商品模块维护，加入下单、取消或退款的现有事务。 */
     private final ProductStockService stock;
+    /** 处理买家评价和追评，以及评价举报、审核与退款后的评分调整。 */
     private final ReviewService reviews;
+    /** 所有权益写入加入调用方事务。 */
     private final MemberRewardService memberRewards;
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper json;
+    /** 由持有订单锁的调用方在同一事务内调用。 */
     private final MarketingOrderSettlement promotions;
+    /** 处理商家发货、包裹查询和买家确认收货。 */
     private final ShipmentService shipments;
+    /** 支付和退款批处理每轮扫描的时间预算，单位为毫秒，默认 20000。 */
     @Value("${shop.payment.scan-budget-ms:20000}")
     private long scanBudgetMillis = 20000;
 
@@ -922,6 +944,11 @@ public class AfterSaleServiceImpl implements AfterSaleService {
         return new TransactionTemplate(transactionManager);
     }
 
+    /**
+     * @param attempt 渠道交易尝试记录
+     * @param payment 关联的支付记录
+     * @param newAttempt 本次操作是否创建了新的交易尝试
+     */
     private record RefundContext(RefundAttempt attempt, PaymentAttempt payment, boolean newAttempt) {
     }
 }

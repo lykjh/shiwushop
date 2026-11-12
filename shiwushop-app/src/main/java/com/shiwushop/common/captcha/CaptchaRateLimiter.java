@@ -13,16 +13,27 @@ import java.util.Map;
 public class CaptchaRateLimiter {
     /** 滑块接口限流的 Redis 键前缀，用于隔离不同操作及 Session、IP 维度。 */
     private static final String PREFIX = "shiwushop:captcha:rate:";
+    /** 使用 Redis 执行令牌桶和风控次数限制。 */
     private final RateLimiter limiter;
+    /** 生成滑块时每个会话每秒补充的令牌数。 */
     private final long sessionRate;
+    /** 生成滑块时每个会话可保留的令牌上限。 */
     private final long sessionBurst;
+    /** 生成滑块时每个出口 IP 每秒补充的令牌数。 */
     private final long ipRate;
+    /** 生成滑块时每个出口 IP 可保留的令牌上限。 */
     private final long ipBurst;
+    /** 校验滑块时每个会话每秒补充的令牌数。 */
     private final long validSessionRate;
+    /** 校验滑块时每个会话可保留的令牌上限。 */
     private final long validSessionBurst;
+    /** 校验滑块时每个出口 IP 每秒补充的令牌数。 */
     private final long validIpRate;
+    /** 校验滑块时每个出口 IP 可保留的令牌上限。 */
     private final long validIpBurst;
+    /** 滑块校验失败统计窗口内的次数上限。 */
     private final long verifyFailureLimit;
+    /** 滑块校验失败次数的统计窗口，单位为毫秒。 */
     private final long verifyFailureWindowMs;
 
     public CaptchaRateLimiter(RateLimiter limiter,

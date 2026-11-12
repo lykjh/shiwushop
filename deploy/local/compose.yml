@@ -1,0 +1,73 @@
+name: shiwushop-local
+services:
+  mysql:
+    image: mysql:8.4.5
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: shiwushop
+      MYSQL_USER: shiwushop
+      MYSQL_PASSWORD: ${SHOP_DOCKER_MYSQL_PASSWORD:?Run start-local.ps1 first}
+      MYSQL_ROOT_PASSWORD: ${SHOP_DOCKER_MYSQL_ROOT_PASSWORD:?Run start-local.ps1 first}
+    command: ["--default-time-zone=+08:00", "--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci"]
+    ports: ["127.0.0.1:23316:3306"]
+    volumes: ["mysql-data:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h 127.0.0.1 -u$$MYSQL_USER $$MYSQL_DATABASE -e 'SELECT 1' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports: ["127.0.0.1:26389:6379"]
+    volumes: ["redis-data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  init-permissions:
+    image: mqredis-rocketmq:5.5.1
+    user: "0:0"
+    entrypoint: ["sh", "-c"]
+    command: ["chown 3000:3000 /data/store /data/logs"]
+    volumes: ["broker-store:/data/store", "broker-logs:/data/logs"]
+  namesrv:
+    image: mqredis-rocketmq:5.5.1
+    restart: unless-stopped
+    command: ["sh", "/opt/rocketmq/bin/mqnamesrv"]
+    environment:
+      JAVA_OPT_EXT: "-Xms128m -Xmx256m -Xmn64m"
+    ports: ["127.0.0.1:29876:9876"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/9876"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  broker:
+    image: mqredis-rocketmq:5.5.1
+    restart: unless-stopped
+    command: ["sh", "/opt/rocketmq/bin/mqbroker", "-n", "namesrv:9876", "-c", "/etc/rocketmq/broker.conf"]
+    environment:
+      JAVA_OPT_EXT: "-Xms256m -Xmx512m -Xmn128m -XX:MaxDirectMemorySize=1g"
+    ports: ["127.0.0.1:29911:29911"]
+    volumes:
+      - ./broker.conf:/etc/rocketmq/broker.conf:ro
+      - broker-store:/home/rocketmq/store
+      - broker-logs:/home/rocketmq/logs
+    depends_on:
+      init-permissions:
+        condition: service_completed_successfully
+      namesrv:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/29911"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+volumes:
+  mysql-data:
+  redis-data:
+  broker-store:
+  broker-logs:

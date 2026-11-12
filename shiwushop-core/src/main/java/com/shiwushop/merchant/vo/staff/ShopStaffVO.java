@@ -2,6 +2,15 @@ package com.shiwushop.merchant.vo.staff;
 
 import java.util.Set;
 
+/**
+ * @param shopId 店铺 ID
+ * @param userId 用户 ID
+ * @param roles 当前账号可使用的角色集合
+ * @param status 店铺员工授权当前的状态
+ * @param version 记录当前的并发控制版本
+ * @param grantedByUserId 发放权益或授予权限的用户 ID
+ * @param revokedByUserId 撤销授权或资质的用户 ID
+ */
 public record ShopStaffVO(
     /** 所属店铺 ID。 */
     Long shopId,

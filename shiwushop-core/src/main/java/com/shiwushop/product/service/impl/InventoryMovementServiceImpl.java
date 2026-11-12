@@ -19,9 +19,13 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class InventoryMovementServiceImpl implements InventoryMovementService {
+    /** 商家归属检查。 */
     private final MerchantShopAccess shops;
+    /** 读写商品 SKU，并提供受库存条件约束的数量更新。 */
     private final SkuMapper skus;
+    /** 读写商品、品牌关系和销量，并查询公开商品列表。 */
     private final ProductMapper products;
+    /** 保存和查询 SKU 的各类库存增减流水。 */
     private final InventoryMovementMapper movements;
 
     /** 只读本店 SKU 流水；按 ID 游标分页，新写入不改变后续页边界。 */

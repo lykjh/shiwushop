@@ -36,10 +36,15 @@ public class AccountAuthCache {
                     "redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3]); return 1",
             Long.class);
 
+    /** 使用字符串键值和 Lua 脚本访问 Redis。 */
     private final StringRedisTemplate redis;
+    /** 持久化登录账号状态、密码哈希和会话鉴权版本。 */
     private final UserAccountMapper accounts;
 
-    /** 缓存中的账号状态和鉴权版本；版本变化用于识别应失效的旧 Session。 */
+    /** 缓存中的账号状态和鉴权版本；版本变化用于识别应失效的旧 Session。
+     * @param status 账号当前的状态
+     * @param version 记录当前的并发控制版本
+     */
     public record State(AccountStatus status, int version) {
     }
 

@@ -21,11 +21,15 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class CartServiceImpl implements CartService {
+    /** 读写买家购物车项目，并按用户归属锁定待修改的记录。 */
     private final CartItemMapper cartItemMapper;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accountAccess;
+    /** 交易使用的商品快照、规格和可售性。 */
     private final TradingProductService products;
-
-    /** 校验账号和 SKU 可售性后新增购物车项；重复 SKU 返回冲突，不会叠加数量。 */
+    // 定义单件商品最大限购数
+    private static final int MAX_PURCHASE_LIMIT = 99;
+    /** 校验 SKU 可售性和累计购买数量后添加到购物车；同一 SKU 已存在时累加数量。 */
     @Override
     public CartItemVO add(Long userId, CartAddDTO dto) {
         accountAccess.checkActive(userId);
@@ -33,19 +37,30 @@ public class CartServiceImpl implements CartService {
         if (sku == null) {
             throw new BusinessException(404, "SKU不存在");
         }
-        String reason = products.unavailableReason(sku, products.findProduct(sku.getProductId()), dto.getQuantity());
+
+        CartItem existingItem=cartItemMapper.selectOne(
+                new LambdaQueryWrapper<CartItem>()
+                        .eq(CartItem::getSkuId,dto.getSkuId())
+                        .eq(CartItem::getUserId,userId)
+        );
+        int currentQuantity =existingItem != null ? existingItem.getQuantity() : 0;
+        int totalQuantity =currentQuantity + dto.getQuantity();
+        // 1. 校验最大限购
+        if (totalQuantity > MAX_PURCHASE_LIMIT) {
+            throw new BusinessException(409, "该商品单次最多购买 99 件");
+        }
+        String reason = products.unavailableReason(sku, products.findProduct(sku.getProductId()), totalQuantity);
         if (reason != null) {
             throw new BusinessException(409, reason);
         }
+
         CartItem item = new CartItem();
         item.setUserId(userId);
         item.setSkuId(dto.getSkuId());
         item.setQuantity(dto.getQuantity());
-        try {
-            cartItemMapper.insert(item);
-        } catch (DuplicateKeyException e) {
-            throw new BusinessException(409, "商品已在购物车中", e);
-        }
+
+
+        cartItemMapper.insertOrUpdateCartItem(item.getUserId(), item.getSkuId(), item.getQuantity());
         return toVO(item);
     }
 
@@ -77,6 +92,16 @@ public class CartServiceImpl implements CartService {
     @Override
     public CartItemVO updateQuantity(Long userId, Long id, Integer quantity) {
         CartItem item = ownedItem(userId, id);
+        Sku sku = products.findSku(item.getSkuId());
+        if (sku == null) {
+            throw new BusinessException(404, "SKU不存在");
+        }
+        if (quantity > MAX_PURCHASE_LIMIT) {
+            throw new BusinessException(409, "该商品单次最多购买 99 件");
+        }
+        if (quantity > sku.getStock()) {
+            throw new BusinessException(409, "库存不足");
+        }
         item.setQuantity(quantity);
         if (cartItemMapper.updateById(item) != 1) {
             throw new BusinessException(404, "购物车商品不存在");

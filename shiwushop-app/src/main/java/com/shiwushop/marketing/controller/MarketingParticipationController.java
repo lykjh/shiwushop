@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @RequestMapping("/users/me")
 public class MarketingParticipationController {
+    /** 查询买家本人的营销活动参与和积分兑换记录。 */
     private final MarketingParticipationQueryService queries;
 
     @GetMapping("/marketing/participations")

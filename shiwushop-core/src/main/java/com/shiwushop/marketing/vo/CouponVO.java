@@ -8,6 +8,21 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 
+/**
+ * @param id 优惠券 ID
+ * @param activityId 营销活动 ID
+ * @param grantId 优惠券发放记录 ID
+ * @param name 优惠券的名称
+ * @param faceAmount 优惠券的面额，单位为元
+ * @param thresholdAmount 可使用本项权益所需达到的金额门槛，单位为元
+ * @param validFrom 凭证或权益开始生效的时间
+ * @param expiresAt 凭证、活动资格或记录的失效时间
+ * @param status 优惠券当前的状态
+ * @param shopIds 店铺 ID 集合
+ * @param skuIds 商品 SKU ID 集合
+ * @param reservedOrderId 当前占用这张优惠券的订单 ID
+ * @param usedOrderId 已使用该张券的订单 ID
+ */
 public record CouponVO(
     /** 当前记录 ID。 */
     Long id,
@@ -46,6 +61,11 @@ public record CouponVO(
                 coupon.getUsedOrderId());
     }
 
+    /**
+     * @param items 当前返回的明细列表
+     * @param hasMore 当前结果页之后是否还有记录
+     * @param nextCursor 继续读取下一页时使用的游标
+     */
     public record Page(
         /** 当前对象的明细列表。 */
         List<CouponVO> items,

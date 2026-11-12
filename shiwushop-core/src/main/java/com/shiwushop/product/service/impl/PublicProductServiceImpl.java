@@ -37,13 +37,21 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class PublicProductServiceImpl implements PublicProductService {
+    /** 读写商品、品牌关系和销量，并查询公开商品列表。 */
     private final ProductMapper productMapper;
+    /** 读写商品 SKU，并提供受库存条件约束的数量更新。 */
     private final SkuMapper skuMapper;
+    /** 处理店铺的公开读取、管理及归属变更。 */
     private final ShopService shopService;
+    /** 读写商品品牌，并按商品分类提供公开品牌列表。 */
     private final BrandMapper brandMapper;
+    /** 持久化商品关联的图片和封面设置。 */
     private final ProductImageMapper productImageMapper;
+    /** 维护商品分类树并提供可见分类的导航和详情。 */
     private final CategoryService categoryService;
+    /** 读取商品规格及其关联选项值。 */
     private final ProductOptionReader optionReader;
+    /** 保存商品详情页展示的参数名称、取值和顺序。 */
     private final ProductDisplayAttributeMapper displayAttributes;
 
     /**

@@ -19,14 +19,23 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class MonthlyCouponService {
+    /** 提供营销功能开关。 */
     private final MarketingSettings marketing;
+    /** 提供会员功能开关和奖励开始时间。 */
     private final MemberSettings memberSettings;
+    /** 公共设施只请求权限判断。 */
     private final AccountSecurity security;
+    /** 查询和初始化会员账户，提供等级、成长值与积分明细。 */
     private final MemberAccountService members;
+    /** 保存发券义务、买家券、领券额度和兑换码。 */
     private final MarketingCouponMapper coupons;
+    /** 管理活动版本、适用商品、优惠规则、预算提案和审核记录的持久化。 */
     private final MarketingActivityMapper activities;
+    /** 查询会员月券资格、发券义务和重试状态。 */
     private final MonthlyCouponMapper months;
+    /** 执行优惠券发放并写入发券结果。 */
     private final CouponIssuance issuance;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock clock;
 
     private LocalDateTime now() {

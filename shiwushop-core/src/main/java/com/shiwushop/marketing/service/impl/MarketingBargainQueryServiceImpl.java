@@ -16,8 +16,11 @@ import java.time.ZoneOffset;
 @Service
 @RequiredArgsConstructor
 public class MarketingBargainQueryServiceImpl implements MarketingBargainQueryService {
+    /** 读取砍价详情及用户自己的砍价参与记录。 */
     private final MarketingBargainQueryMapper mapper;
+    /** 提供营销功能开关。 */
     private final MarketingSettings settings;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     @Override

@@ -3,6 +3,11 @@ package com.shiwushop.user.dto.user;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 
+/**
+ * @param currentPassword 用于验证本人身份的当前密码
+ * @param phone 用户提交或已绑定的手机号
+ * @param code 用户为本次手机号绑定提交的六位短信验证码
+ */
 public record PhoneBindDTO(
     /** 用于确认本人身份的当前密码。 */
     @NotBlank String currentPassword,

@@ -27,11 +27,17 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class LoginServiceImpl implements LoginService {
+    /** 持久化登录账号状态、密码哈希和会话鉴权版本。 */
     private final UserAccountMapper userAccountMapper;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accountAccess;
+    /** 检查登录入口是否还有可用请求令牌。 */
     private final LoginRateLimiter loginRateLimiter;
+    /** 按账号、会话与共享出口的风险决定挑战或限制。 */
     private final AuthRiskLimiter authRiskLimiter;
+    /** 提供滑块图像、轨迹验证和一次性凭证消费。 */
     private final CaptchaService captchaService;
+    /** 以 BCrypt 保存密码哈希并校验提交的密码。 */
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
 
     /**

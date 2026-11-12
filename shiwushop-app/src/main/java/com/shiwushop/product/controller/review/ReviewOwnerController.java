@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/reviews/{reviewId}")
 @RequiredArgsConstructor
 public class ReviewOwnerController {
+    /** 处理买家评价和追评，以及评价举报、审核与退款后的评分调整。 */
     private final ReviewService reviews;
 
     /** 由评价作者对原评价追加说明；服务层检查评价归属和允许追加的状态。 */

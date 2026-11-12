@@ -12,6 +12,12 @@ import tools.jackson.databind.DeserializationContext;
 import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
+/**
+ * @param deltaPointUnits 本次调整的积分最小单位变化量
+ * @param reason 本次操作、拒绝或状态变化的业务原因
+ * @param evidenceRef 人工核对所用的凭据引用
+ * @param expiresAt 凭证、活动资格或记录的失效时间
+ */
 public record PointAdjustment(
     /** 本次积分调整的最小单位数，正数增加、负数扣减；100 单位为 1 积分。 */
     @NotNull @JsonDeserialize(using = PointAdjustment.IntegerUnits.class) Long deltaPointUnits,

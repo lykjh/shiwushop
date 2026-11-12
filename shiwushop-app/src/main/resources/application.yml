@@ -2,7 +2,7 @@ spring:
   profiles:
     active: verifyCode
   config:
-    import: optional:file:./local-data/application-local.yml
+    import: optional:file:${SHOP_LOCAL_CONFIG_PATH:./local-data/application-local.yml}
   application:
     name: shiwushop
   datasource:
@@ -190,7 +190,7 @@ management:
 spring:
   config:
     activate:
-      on-profile: "!test"
+      on-profile: "!test & !docker-local"
   data:
     redis:
       cluster:

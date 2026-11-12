@@ -19,7 +19,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class AdminCategoryController {
 
+    /** 维护商品分类树并提供可见分类的导航和详情。 */
     private final CategoryService categoryService;
+    /** 从当前登录请求核验管理权限。 */
     private final AdminAuth adminAuth;
 
     /** 管理员创建商品分类；分类层级与名称约束由分类服务校验。 */

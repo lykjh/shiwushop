@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/users/profile")
 @RequiredArgsConstructor
 public class UserProfileController {
+    /** 读取和更新当前账号的个人资料。 */
     private final UserProfileService profiles;
 
     /** 读取当前用户资料。 */

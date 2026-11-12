@@ -36,9 +36,13 @@ public class AddressServiceImpl implements AddressService {
         addressMapper.markUsed(userId, addressId, usedAt);
     }
 
+    /** 持久化买家收货地址，并协调默认地址与最近使用记录。 */
     private final AddressMapper addressMapper;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accountAccess;
+    /** 加密和解密业务私密字段。 */
     private final PrivacyCipher privacyCipher;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     /**

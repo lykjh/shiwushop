@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "shop.marketing.enabled", havingValue = "true")
 public class MarketingBargainExpiryScheduler {
+    /** 查找并关闭到期砍价单，释放对应参与和名额。 */
     private final MarketingBargainExpiryService bargains;
 
     @Scheduled(fixedDelay = 5000)

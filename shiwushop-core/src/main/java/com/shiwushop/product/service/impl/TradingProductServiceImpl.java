@@ -28,12 +28,19 @@ import java.util.function.Function;
 @Service
 @RequiredArgsConstructor
 public class TradingProductServiceImpl implements TradingProductService {
+    /** 读写商品 SKU，并提供受库存条件约束的数量更新。 */
     private final SkuMapper skuMapper;
+    /** 读写商品、品牌关系和销量，并查询公开商品列表。 */
     private final ProductMapper productMapper;
+    /** 处理店铺的公开读取、管理及归属变更。 */
     private final ShopService shopService;
+    /** 持久化商品分类，并提供分类树变更的互斥锁。 */
     private final CategoryMapper categoryMapper;
+    /** 保存 SKU 与商品规格选项值之间的关联。 */
     private final SkuOptionValueMapper skuOptionValueMapper;
+    /** 持久化商品规格维度下的可选值。 */
     private final ProductOptionValueMapper optionValueMapper;
+    /** 维护商品分类树并提供可见分类的导航和详情。 */
     private final CategoryService categoryService;
 
     @Override

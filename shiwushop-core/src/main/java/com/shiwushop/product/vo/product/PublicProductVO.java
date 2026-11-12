@@ -5,6 +5,16 @@ import com.shiwushop.merchant.entity.shop.Shop;
 
 import java.math.BigDecimal;
 
+/**
+ * @param id 商品 ID
+ * @param name 商品的名称
+ * @param coverMediaId 商品封面的媒体 ID
+ * @param brand 商品关联的品牌信息
+ * @param shop 关联的店铺信息
+ * @param startingPrice 该商品用于列表展示的起售价格，单位为元
+ * @param soldCount 商品累计成交的件数
+ * @param soldOut 该商品是否已经没有可购买库存
+ */
 public record PublicProductVO(
     /** 当前记录 ID。 */
     Long id,
@@ -24,6 +34,10 @@ public record PublicProductVO(
     boolean soldOut
 ) {
 
+    /**
+     * @param id 品牌 ID
+     * @param name 品牌的名称
+     */
     public record Brand(
         /** 当前记录 ID。 */
         Long id,
@@ -32,6 +46,10 @@ public record PublicProductVO(
     ) {
     }
 
+    /**
+     * @param id 店铺 ID
+     * @param name 店铺的名称
+     */
     public record Shop(
         /** 当前记录 ID。 */
         Long id,

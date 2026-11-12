@@ -3,6 +3,26 @@ package com.shiwushop.trade.vo.order;
 import java.math.BigDecimal;
 import java.util.List;
 
+/**
+ * @param id 订单 ID
+ * @param shopId 店铺 ID
+ * @param shopName 店铺展示名称
+ * @param status 订单当前的状态
+ * @param totalAmount 订单应支付的现金金额，单位为元
+ * @param cancelPending 取消操作是否还需等待渠道结果
+ * @param addressSnapshot 下单时冻结的收货地址
+ * @param items 订单详情中冻结的商品明细
+ * @param businessType 普通、秒杀、拼团、砍价或积分兑换等交易类型
+ * @param settlementKind 订单采用现金、零现金或积分等结算方式
+ * @param fulfillmentState 决定订单是否允许继续履约的状态
+ * @param memberLevelCode 下单时冻结的会员等级代码
+ * @param originalAmount 应用优惠前的原始金额，单位为元
+ * @param discountAmount 从原价中扣减的优惠金额，单位为元
+ * @param pointUnits 积分最小单位数，100 单位为 1 积分
+ * @param rewardSummary 订单积分和成长权益的汇总
+ * @param fullyReceivedAt 订单中仍需履约的商品全部确认收货的时间
+ * @param fulfillment 当前订单的履约进度信息
+ */
 public record OrderDetailVO(
     /** 当前记录 ID。 */
     Long id,
@@ -50,6 +70,11 @@ public record OrderDetailVO(
                 businessType, settlementKind, fulfillmentState, memberLevelCode, originalAmount,
                 discountAmount, pointUnits, rewardSummary, null, null);
     }
+    /**
+     * @param consignee 收货人姓名
+     * @param phone 下单时冻结的收货联系电话
+     * @param address 收货地址
+     */
     public record AddressSnapshot(
         /** 收货人姓名。 */
         String consignee,

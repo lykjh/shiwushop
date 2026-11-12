@@ -5,6 +5,11 @@ import java.util.List;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
+/**
+ * @param type 售后申请的类型代码
+ * @param reason 售后申请此次处理或状态变化的原因
+ * @param items 本次售后申请涉及的订单项及处理件数
+ */
 public record AfterSaleCreateDTO(
     /** 售后类型：REFUND_ONLY 仅退款、RETURN_REFUND 退货退款。 */
     @NotBlank @Pattern(regexp = "REFUND_ONLY|RETURN_REFUND") String type,
@@ -18,6 +23,12 @@ public record AfterSaleCreateDTO(
             reason = reason.strip();
     }
 
+    /**
+     * @param orderItemId 订单明细项 ID
+     * @param quantity 当前订单项、发货项或商品操作的件数
+     * @param shipmentId 运单或包裹 ID
+     * @param sourceKind 来源业务的类型
+     */
     public record Item(
         /** 关联订单明细 ID。 */
         @NotNull @Positive Long orderItemId,

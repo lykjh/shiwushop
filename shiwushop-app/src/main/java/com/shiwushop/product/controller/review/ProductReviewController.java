@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiredArgsConstructor
 public class ProductReviewController {
+    /** 公开评价查询与买家写入、举报处理分开，避免只读入口依赖写入流程。 */
     private final PublicReviewService reviews;
 
     /** 按评价 ID 游标读取某商品对外可见的评价列表。 */

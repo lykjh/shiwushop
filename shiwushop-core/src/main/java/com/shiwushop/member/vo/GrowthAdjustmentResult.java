@@ -2,6 +2,12 @@ package com.shiwushop.member.vo;
 
 import java.math.BigDecimal;
 
+/**
+ * @param entryId 账本或流水记录 ID
+ * @param userId 用户 ID
+ * @param growthAmount 当前已累计的成长值
+ * @param levelCode 会员等级代码
+ */
 public record GrowthAdjustmentResult(
     /** 本次操作产生的账本流水 ID。 */
     Long entryId,

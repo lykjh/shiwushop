@@ -34,12 +34,19 @@ import java.time.LocalDateTime;
 @Service
 @RequiredArgsConstructor
 public class ShipmentCorrectionServiceImpl implements ShipmentCorrectionService {
+    /** 商家归属检查。 */
     private final MerchantShopAccess shops;
+    /** 处理店铺的公开读取、管理及归属变更。 */
     private final ShopService shopService;
+    /** 读写订单、付款和履约状态，并提供取消与到期任务查询。 */
     private final OrderMapper orders;
+    /** 读写订单包裹、收货状态和自动确认收货待处理数据。 */
     private final ShipmentMapper shipments;
+    /** 保存运单更正申请、运单版本和审核结果。 */
     private final ShipmentCorrectionMapper corrections;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accounts;
 
     /** 按店铺、订单、运单、申请锁序提交，重复相同申请返回原申请。 */

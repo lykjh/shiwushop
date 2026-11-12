@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiredArgsConstructor
 public class ReviewReportController {
+    /** 处理买家评价和追评，以及评价举报、审核与退款后的评分调整。 */
     private final ReviewService reviews;
 
     /** 提交对指定评价的举报；服务层处理举报人、评价和重复举报规则。 */

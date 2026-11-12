@@ -8,6 +8,7 @@ import com.shiwushop.aftersale.vo.AfterSaleVO;
 import com.shiwushop.aftersale.vo.AfterSaleSliceVO;
 import com.shiwushop.aftersale.vo.AfterSaleTimelineVO;
 
+/** 处理买家的售后申请、退货，以及商家和平台的审核与退款。 */
 public interface AfterSaleService {
     /** 已锁定并确认归属的零现金订单，取消未发货的剩余商品。 */
     void cancelUnshippedZeroCash(com.shiwushop.trade.entity.order.Order order,

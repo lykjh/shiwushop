@@ -26,9 +26,13 @@ import java.util.List;
 @RequiredArgsConstructor
 public class BrandServiceImpl implements BrandService {
 
+    /** 读写商品品牌，并按商品分类提供公开品牌列表。 */
     private final BrandMapper brandMapper;
+    /** 校验媒体的所有者、用途和可引用状态。 */
     private final MediaAssetAccess mediaAssetAccess;
+    /** 维护商品分类树并提供可见分类的导航和详情。 */
     private final CategoryService categoryService;
+    /** 保存物流与搜索的待投递事件、认领租约和处理进度。 */
     private final OutboxEventMapper outboxEventMapper;
 
     /**

@@ -6,6 +6,26 @@ import com.shiwushop.marketing.dto.*;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+/**
+ * @param id 营销活动 ID
+ * @param activityCode 营销活动编号
+ * @param versionNo 活动或审核资料的版本序号
+ * @param status 营销活动当前的状态
+ * @param name 营销活动的名称
+ * @param type 营销活动的类型代码
+ * @param startAt 活动或业务期间的开始时间
+ * @param endAt 活动或业务期间的结束时间
+ * @param eligibleLevelCodes 可参与活动或获得权益的会员等级代码列表
+ * @param rulesText 活动规则的保存文本
+ * @param scopes 活动规则适用的 SKU 范围
+ * @param tiers 活动配置的各个优惠档位
+ * @param couponRule 活动的优惠券发放、使用和有效期规则
+ * @param budgetProposals 活动待确认的预算提案
+ * @param createdAt 记录的创建时间
+ * @param reviewedAt 审核决定的提交时间
+ * @param reviewReason 审核意见或拒绝原因
+ * @param agreementsComplete 活动所需的商家预算协议是否已全部确认
+ */
 public record ActivityAdminVO(
     /** 当前记录 ID。 */
     Long id,
@@ -44,6 +64,11 @@ public record ActivityAdminVO(
     /** 活动所需承担协议是否均已确认。 */
     boolean agreementsComplete
 ) {
+    /**
+     * @param id 营销活动 ID
+     * @param shopId 店铺 ID
+     * @param draft 待保存或待提交审核的草稿
+     */
     public record Scope(
         /** 当前记录 ID。 */
         Long id,
@@ -54,6 +79,10 @@ public record ActivityAdminVO(
     ) {
     }
 
+    /**
+     * @param activity 关联的营销活动
+     * @param etag 文件内容的 HTTP 缓存标识
+     */
     public record Version(
         /** 营销活动详情。 */
         ActivityAdminVO activity,
@@ -62,6 +91,11 @@ public record ActivityAdminVO(
     ) {
     }
 
+    /**
+     * @param items 当前返回的明细列表
+     * @param hasMore 当前结果页之后是否还有记录
+     * @param nextCursor 继续读取下一页时使用的游标
+     */
     public record Page(
         /** 当前对象的明细列表。 */
         List<ActivityAdminVO> items,

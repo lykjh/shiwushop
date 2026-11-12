@@ -15,13 +15,17 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
-
+/**
+ * 会话操作
+ * */
 @RestController
 @RequestMapping("/users/sessions")
 @RequiredArgsConstructor
 public class UserSessionController {
+    /** 创建、读取和撤销用户登录会话。 */
     private final UserSessionService sessions;
 
+    /**列出当前所有的会话*/
     @GetMapping
     public Result<List<UserSessionService.SessionView>> list(HttpServletRequest request) {
         return Result.success(sessions.list(SessionUser.requireId(request), request.getSession(false)));

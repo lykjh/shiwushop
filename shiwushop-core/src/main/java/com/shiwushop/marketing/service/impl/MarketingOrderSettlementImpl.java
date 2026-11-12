@@ -27,18 +27,31 @@ import java.util.*;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
 public class MarketingOrderSettlementImpl implements MarketingOrderSettlement {
+    /** 保存订单优惠快照、用券占用、活动限额及退款冲回。 */
     private final MarketingOrderMapper orders;
+    /** 保存活动下单的参与记录、拼团席位、砍价关联和积分兑换事实。 */
     private final MarketingOrderSourceMapper sources;
+    /** 查询可公开拼团及推进到期未成团记录。 */
     private final MarketingGroupMapper groups;
+    /** 维护活动库存池余额及划转、占用与消耗流水。 */
     private final MarketingStockMapper stockRows;
+    /** 管理活动库存占用、消耗和释放的记账操作。 */
     private final MarketingStockLedger stock;
+    /** 在积分兑换和退款时记录积分消费、返还及来源批次。 */
     private final MemberPointRedemptionService points;
+    /** 计算活动草稿及请求内容的摘要，供幂等核对。 */
     private final ActivityContentHash hash;
+    /** 保存优惠预算预占、释放及对应的余额流水。 */
     private final MarketingBudgetHoldMapper holds;
+    /** 管理活动版本、适用商品、优惠规则、预算提案和审核记录的持久化。 */
     private final MarketingActivityMapper activities;
+    /** 保存发券义务、买家券、领券额度和兑换码。 */
     private final MarketingCouponMapper coupons;
+    /** 为优惠券管理各承担方的预算占用与释放。 */
     private final CouponBudgetCommitments commitments;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock clock;
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper json;
     /** 营销结算中金额比较和累计使用的零值，金额单位为元。 */
     private static final BigDecimal ZERO = BigDecimal.ZERO;

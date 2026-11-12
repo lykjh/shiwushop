@@ -23,11 +23,17 @@ import java.util.UUID;
 public class SearchOutboxWorker {
     /** 搜索刷新事件每批扫描的受影响商品数量上限。 */
     private static final int BATCH = 200;
+    /** 保存物流与搜索的待投递事件、认领租约和处理进度。 */
     private final OutboxEventMapper outbox;
+    /** 从数据库读取供商品搜索索引同步的内容。 */
     private final SearchIndexSource source;
+    /** 调用 OpenSearch 查询、写入和维护搜索索引。 */
     private final SearchGateway search;
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper json;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock clock;
+    /** 是否启用搜索发件箱消费和索引同步，默认关闭。 */
     private final boolean enabled;
 
     /** 注入搜索事件、数据库当前状态和搜索网关；开关决定定时消费者是否执行。 */
@@ -142,7 +148,11 @@ public class SearchOutboxWorker {
                 backlog.getPending(), backlog.getDead(), backlog.getOldestPendingSeconds());
     }
 
-    /** 一项批量搜索写入；document 为空表示从索引删除该 ID。 */
+    /** 一项批量搜索写入；document 为空表示从索引删除该 ID。
+     * @param index 搜索索引名称或当前数据项的位置
+     * @param id 商品搜索 ID
+     * @param document 申请或审核关联的证照
+     */
     private record Action(String index, long id, Map<String, Object> document) {
     }
 }

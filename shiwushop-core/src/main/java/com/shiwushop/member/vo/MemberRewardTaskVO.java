@@ -3,6 +3,17 @@ package com.shiwushop.member.vo;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
+/**
+ * @param id 会员权益任务 ID
+ * @param orderId 订单 ID
+ * @param orderItemId 订单明细项 ID
+ * @param rewardKind 积分、成长等会员权益的类型
+ * @param status 会员权益任务当前的状态
+ * @param eligibleAt 满足当前权益处理条件的最早时间
+ * @param creditedGrowthAmount 已入账的成长值
+ * @param creditedPointUnits 已入账的积分最小单位数
+ * @param exclusionReason 该条记录被排除出处理范围的原因
+ */
 public record MemberRewardTaskVO(
     /** 权益处理任务 ID。 */
     Long id,

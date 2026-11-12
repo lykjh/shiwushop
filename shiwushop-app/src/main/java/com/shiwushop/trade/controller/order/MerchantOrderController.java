@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/merchant/shops")
 @RequiredArgsConstructor
 public class MerchantOrderController {
+    /** 提供买家和商家各自权限内的订单列表与详情。 */
     private final OrderService orderService;
 
     /**

@@ -5,6 +5,12 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
+/**
+ * @param originalVersion 业务变更开始前的记录版本
+ * @param carrierName 运单上的承运商名称
+ * @param trackingNo 承运商提供的物流单号
+ * @param reason 运单更正申请此次处理或状态变化的原因
+ */
 public record ShipmentCorrectionRequestDTO(
     /** 提交物流更正时读取的原版本标识。 */
     @NotNull @PositiveOrZero Integer originalVersion,

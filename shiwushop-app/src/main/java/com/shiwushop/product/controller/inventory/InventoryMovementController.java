@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiredArgsConstructor
 public class InventoryMovementController {
+    /** 按商家归属查询 SKU 的库存流水。 */
     private final InventoryMovementService movements;
 
     /** 按 ID 游标读取当前店主的 SKU 库存流水。 */

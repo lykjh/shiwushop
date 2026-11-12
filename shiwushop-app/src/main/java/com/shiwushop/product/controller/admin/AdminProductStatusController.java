@@ -19,7 +19,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/admin/products")
 @RequiredArgsConstructor
 public class AdminProductStatusController {
+    /** 管理员商品状态操作与商家商品维护分离。 */
     private final AdminProductStatusService productService;
+    /** 从当前登录请求核验管理权限。 */
     private final AdminAuth adminAuth;
 
     /** 管理员对指定商品执行下架；具体状态转换交给商品服务。 */

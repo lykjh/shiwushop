@@ -3,7 +3,21 @@ package com.shiwushop.marketing.vo;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
-/** 交易在同一事务内使用的服务端活动来源，不接受客户端报价代替。 */
+/** 交易在同一事务内使用的服务端活动来源，不接受客户端报价代替。
+ * @param participationId 营销活动参与记录 ID
+ * @param activityId 营销活动 ID
+ * @param activitySkuId 活动 SKU ID
+ * @param shopId 店铺 ID
+ * @param productId 商品 ID
+ * @param skuId 商品 SKU ID
+ * @param quantity 当前订单项、发货项或商品操作的件数
+ * @param cashTotal 本次业务的现金金额合计，单位为元
+ * @param pointUnits 积分最小单位数，100 单位为 1 积分
+ * @param businessType 普通、秒杀、拼团、砍价或积分兑换等交易类型
+ * @param expiresAt 凭证、活动资格或记录的失效时间
+ * @param groupId 拼团单 ID
+ * @param bargainId 砍价单 ID
+ */
 public record MarketingOrderSource(
     /** 活动参与资格记录 ID。 */
     Long participationId,

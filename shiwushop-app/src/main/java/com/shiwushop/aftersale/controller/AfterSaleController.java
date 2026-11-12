@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiredArgsConstructor
 public class AfterSaleController {
+    /** 处理买家的售后申请、退货，以及商家和平台的审核与退款。 */
     private final AfterSaleService service;
 
     /**

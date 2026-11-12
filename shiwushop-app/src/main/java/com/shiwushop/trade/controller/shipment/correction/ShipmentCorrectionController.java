@@ -21,7 +21,9 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequiredArgsConstructor
 public class ShipmentCorrectionController {
+    /** 管理运单更正申请、管理员审核和已生效历史。 */
     private final ShipmentCorrectionService corrections;
+    /** 从当前登录请求核验管理权限。 */
     private final AdminAuth adminAuth;
 
     /** 店主为已发货订单提交运单更正。 */

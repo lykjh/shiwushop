@@ -15,8 +15,11 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class MerchantShopAccessImpl implements MerchantShopAccess {
+    /** 读写店铺资料、资质状态及公开店铺列表。 */
     private final ShopMapper shopMapper;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accountAccess;
+    /** 保存店员的商品、库存与履约操作授权。 */
     private final ShopStaffGrantMapper staffGrants;
 
     /** 只读确认店铺归属与商家角色；不存在或不属于当前商家时以 404 隐藏店铺。 */

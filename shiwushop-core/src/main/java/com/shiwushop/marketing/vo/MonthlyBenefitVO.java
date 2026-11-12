@@ -6,6 +6,16 @@ import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 
+/**
+ * @param month 权益发放或账务查询所属的月份
+ * @param eligibleLevelCode 可参与活动或获得权益的会员等级代码
+ * @param entitledCount 按本次发放资格可领取的优惠券张数
+ * @param faceAmount 优惠券的面额，单位为元
+ * @param thresholdAmount 可使用本项权益所需达到的金额门槛，单位为元
+ * @param expiresAt 凭证、活动资格或记录的失效时间
+ * @param state 发券当前的状态
+ * @param coupons 本次返回的优惠券列表
+ */
 public record MonthlyBenefitVO(
     /** 月券所属月份，格式 yyyy-MM。 */
     String month,
@@ -24,6 +34,15 @@ public record MonthlyBenefitVO(
     /** 该发券义务下的用户券实例列表。 */
     List<CouponVO> coupons
 ) {
+    /**
+     * @param grant 优惠券的发放记录
+     * @param userId 用户 ID
+     * @param activityId 营销活动 ID
+     * @param benefitMonth 权益所属月份
+     * @param eligibleLevelCode 可参与活动或获得权益的会员等级代码
+     * @param errorCode 上次失败记录的错误代码
+     * @param nextAttemptAt 任务允许进行下一次尝试的时间
+     */
     public record AdminGrant(
         /** 发券义务详情。 */
         @JsonUnwrapped CouponGrantVO grant,
@@ -42,6 +61,11 @@ public record MonthlyBenefitVO(
     ) {
     }
 
+    /**
+     * @param items 当前返回的明细列表
+     * @param hasMore 当前结果页之后是否还有记录
+     * @param nextCursor 继续读取下一页时使用的游标
+     */
     public record Page(
         /** 当前对象的明细列表。 */
         List<AdminGrant> items,
@@ -52,6 +76,11 @@ public record MonthlyBenefitVO(
     ) {
     }
 
+    /**
+     * @param grantId 优惠券发放记录 ID
+     * @param state 发券当前的状态
+     * @param nextAttemptAt 任务允许进行下一次尝试的时间
+     */
     public record Retry(
         /** 发券义务 ID；同一义务可产生多张券。 */
         long grantId,

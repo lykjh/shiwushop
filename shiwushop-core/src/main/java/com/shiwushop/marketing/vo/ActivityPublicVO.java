@@ -7,6 +7,21 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+/**
+ * @param id 营销活动 ID
+ * @param activityCode 营销活动编号
+ * @param versionNo 活动或审核资料的版本序号
+ * @param name 营销活动的名称
+ * @param type 营销活动的类型代码
+ * @param status 当前营销活动的公开状态
+ * @param startAt 活动或业务期间的开始时间
+ * @param endAt 活动或业务期间的结束时间
+ * @param eligibleLevelCodes 可参与活动或获得权益的会员等级代码列表
+ * @param rulesText 活动规则的保存文本
+ * @param scopes 活动规则适用的 SKU 范围
+ * @param tiers 活动配置的各个优惠档位
+ * @param couponRule 活动的优惠券发放、使用和有效期规则
+ */
 public record ActivityPublicVO(
     /** 当前记录 ID。 */
     Long id,
@@ -35,6 +50,18 @@ public record ActivityPublicVO(
     /** 发券模板规则。 */
     CouponRule couponRule
 ) {
+    /**
+     * @param id 营销活动 ID
+     * @param activityCode 营销活动编号
+     * @param versionNo 活动或审核资料的版本序号
+     * @param name 营销活动的名称
+     * @param type 营销活动的类型代码
+     * @param status 营销活动当前的状态
+     * @param startAt 活动或业务期间的开始时间
+     * @param endAt 活动或业务期间的结束时间
+     * @param eligibleLevelCodes 可参与活动或获得权益的会员等级代码列表
+     * @param rulesText 活动规则的保存文本
+     */
     public record Card(
         /** 当前记录 ID。 */
         Long id,
@@ -59,6 +86,11 @@ public record ActivityPublicVO(
     ) {
     }
 
+    /**
+     * @param items 当前返回的明细列表
+     * @param hasMore 当前结果页之后是否还有记录
+     * @param nextCursor 继续读取下一页时使用的游标
+     */
     public record Page(
         /** 当前对象的明细列表。 */
         List<Card> items,
@@ -69,6 +101,24 @@ public record ActivityPublicVO(
     ) {
     }
 
+    /**
+     * @param id 营销活动 ID
+     * @param skuId 商品 SKU ID
+     * @param shopId 店铺 ID
+     * @param scopeRole 活动 SKU 在活动范围内的用途
+     * @param memberPrices 按会员等级配置的商品价格
+     * @param activityPrice 活动适用的销售单价
+     * @param perUserLimit 每个用户允许使用或购买的次数、数量上限
+     * @param salesLimit 活动 SKU 可销售的总件数上限
+     * @param teamSize 一个团成功所需的成员人数
+     * @param participationSeconds 活动参与资格的持续时间，单位为秒
+     * @param bargainStartPrice 砍价开始时的商品金额
+     * @param bargainTargetPrice 砍价达标所需的目标金额
+     * @param requiredHelpers 砍价达标所需的有效助力人数
+     * @param dailyHelpLimit 同一用户每天可用的助力次数上限
+     * @param maxOpenSessions 可同时保留的登录会话数上限
+     * @param pointCostUnits 兑换所需的积分最小单位数
+     */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Scope(
         /** 当前记录 ID。 */
@@ -106,6 +156,13 @@ public record ActivityPublicVO(
     ) {
     }
 
+    /**
+     * @param id 营销活动 ID
+     * @param thresholdAmount 可使用本项权益所需达到的金额门槛，单位为元
+     * @param reductionAmount 满足门槛后扣减的金额
+     * @param giftSkuId 赠品 SKU ID
+     * @param giftQuantity 活动赠品的件数
+     */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Tier(
         /** 当前记录 ID。 */
@@ -121,6 +178,16 @@ public record ActivityPublicVO(
     ) {
     }
 
+    /**
+     * @param faceAmount 优惠券的面额，单位为元
+     * @param thresholdAmount 可使用本项权益所需达到的金额门槛，单位为元
+     * @param perUserLimit 每个用户允许使用或购买的次数、数量上限
+     * @param claimEndAt 活动停止领券的时间
+     * @param validityDays 权益生效后可使用的天数
+     * @param fixedExpireAt 领券后统一使用的固定到期时间
+     * @param grantMode 优惠券发放方式
+     * @param memberLevelCode 当前或成交时对应的会员等级代码
+     */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record CouponRule(
         /** 单张优惠券面额，单位元。 */

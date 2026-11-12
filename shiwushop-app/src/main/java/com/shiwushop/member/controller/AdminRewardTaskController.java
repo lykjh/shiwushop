@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @RequestMapping("/admin/marketing/reward-tasks")
 public class AdminRewardTaskController {
+    /** 供管理员查询和重试权益任务，并为后台任务提供认领与释放操作。 */
     private final MemberTaskService tasks;
 
     @GetMapping

@@ -4,6 +4,10 @@ import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+/**
+ * @param approved 审批是否通过
+ * @param reason 商品评价此次处理或状态变化的原因
+ */
 public record AfterSaleReviewDTO(
     /** 是否审核通过。 */
     @NotNull Boolean approved,

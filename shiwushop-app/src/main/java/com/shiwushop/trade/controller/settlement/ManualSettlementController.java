@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiredArgsConstructor
 public class ManualSettlementController {
+    /** 管理平台人工结算单及已登记付款后的调整与审核。 */
     private final ManualSettlementService settlements;
 
     @GetMapping("/admin/manual-settlements/candidates")

@@ -16,9 +16,13 @@ import org.slf4j.LoggerFactory;
 public class AliyunSmsSender implements SmsSender {
     /** 本类日志记录器，供业务事件或故障诊断使用。 */
     private static final Logger log = LoggerFactory.getLogger(AliyunSmsSender.class);
+    /** 请求阿里云短信接口时使用的访问凭证 ID。 */
     private final String accessKeyId;
+    /** 签署阿里云短信请求使用的访问凭证密钥。 */
     private final String accessKeySecret;
+    /** 阿里云短信发送使用的签名名称。 */
     private final String signName;
+    /** 阿里云短信发送使用的模板编号。 */
     private final String templateCode;
 
     public AliyunSmsSender(@Value("${shop.sms.access-key-id:}") String accessKeyId,

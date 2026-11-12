@@ -17,7 +17,9 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/admin/payment-bills")
 @RequiredArgsConstructor
 public class AdminPaymentBillController {
+    /** 从当前登录请求核验管理权限。 */
     private final AdminAuth auth;
+    /** 提供支付渠道账单下载及本地账单文件管理。 */
     private final PaymentBillService bills;
 
     /** 请求并私密留存某日原始交易账单，结果明确未解析。 */

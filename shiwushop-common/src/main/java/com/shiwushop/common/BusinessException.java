@@ -4,7 +4,9 @@ import lombok.Getter;
 
 @Getter
 public class BusinessException extends RuntimeException {
+    /** 业务异常对应的响应状态码。 */
     private final int code;
+    /** 业务异常附带的错误详情。 */
     private final transient Object data;
 
     public BusinessException(int code, String message, Throwable cause) {

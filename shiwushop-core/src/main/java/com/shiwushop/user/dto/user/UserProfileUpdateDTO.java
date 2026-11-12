@@ -21,9 +21,6 @@ public class UserProfileUpdateDTO {
     /** 请求是否显式包含 email，区分缺省保留与 null 清除。 */
     private boolean emailSpecified;
 
-    public UserProfileUpdateDTO() {
-    }
-
     public UserProfileUpdateDTO(String nickname, Long avatarMediaId) {
         setNickname(nickname);
         this.avatarMediaId = avatarMediaId;
@@ -47,10 +44,6 @@ public class UserProfileUpdateDTO {
 
     public void setNickname(String nickname) {
         this.nickname = nickname == null ? null : nickname.strip();
-    }
-
-    public void setAvatarMediaId(Long avatarMediaId) {
-        this.avatarMediaId = avatarMediaId;
     }
 
     @JsonSetter(value = "email", nulls = Nulls.SET)

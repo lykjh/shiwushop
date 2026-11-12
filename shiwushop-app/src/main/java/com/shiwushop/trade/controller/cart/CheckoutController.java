@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/checkouts")
 @RequiredArgsConstructor
 public class CheckoutController {
+    /** 结算独立于购物车维护。 */
     private final CheckoutService checkoutService;
 
     /** 将购物车中选中的项目结算成订单；服务层处理价格、库存和地址核对。 */

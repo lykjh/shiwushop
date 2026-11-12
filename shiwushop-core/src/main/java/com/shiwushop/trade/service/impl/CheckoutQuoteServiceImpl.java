@@ -25,14 +25,23 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class CheckoutQuoteServiceImpl implements CheckoutQuoteService {
+    /** 公共设施只请求权限判断。 */
     private final AccountSecurity security;
+    /** 管理买家本人的加密收货地址和默认地址，并向结算提供地址资料。 */
     private final AddressService addresses;
+    /** 读写买家购物车项目，并按用户归属锁定待修改的记录。 */
     private final CartItemMapper carts;
+    /** 交易使用的商品快照、规格和可售性。 */
     private final TradingProductService products;
+    /** 处理店铺的公开读取、管理及归属变更。 */
     private final ShopService shops;
+    /** 查询和初始化会员账户，提供等级、成长值与积分明细。 */
     private final MemberAccountService members;
+    /** 计算会员价、活动优惠、优惠券及各方承担金额。 */
     private final MarketingPricingService pricing;
+    /** 提供营销功能开关。 */
     private final MarketingSettings settings;
+    /** 计算活动草稿及请求内容的摘要，供幂等核对。 */
     private final ActivityContentHash hash;
 
     private static void invalid(String message) {

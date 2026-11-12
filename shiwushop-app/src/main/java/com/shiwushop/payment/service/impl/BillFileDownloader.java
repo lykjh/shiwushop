@@ -22,7 +22,9 @@ import java.util.concurrent.TimeoutException;
 
 @Component
 public class BillFileDownloader {
+    /** 发送账单下载请求的 HTTP 客户端，禁止自动跟随重定向。 */
     private final HttpClient client;
+    /** 单次账单下载请求的超时时长，默认 15 秒。 */
     private final Duration timeout;
 
     /** 禁止跟随重定向，避免已验证的账单主机把请求带到未授权地址。 */
@@ -40,6 +42,7 @@ public class BillFileDownloader {
         this.timeout = timeout;
     }
 
+    /** 单个支付渠道账单文件允许的最大大小，单位为字节，默认 10485760。 */
     @Value("${shop.payment.bill-max-bytes:10485760}")
     private int maxBytes = 10485760;
 
@@ -85,10 +88,15 @@ public class BillFileDownloader {
 
     /** 超过上限立即取消订阅，避免无界缓存渠道正文。 */
     private static final class LimitedBodySubscriber implements HttpResponse.BodySubscriber<byte[]> {
+        /** 收集未超出大小限制的 HTTP 响应体字节。 */
         private final HttpResponse.BodySubscriber<byte[]> delegate = HttpResponse.BodySubscribers.ofByteArray();
+        /** 允许读取的响应体大小上限，单位为字节。 */
         private final int limit;
+        /** 当前 HTTP 响应体的订阅，达到下载限制时用于取消。 */
         private Flow.Subscription subscription;
+        /** 目前累计收到的响应体字节数。 */
         private int received;
+        /** 响应体读取是否已经结束，用于忽略结束后的事件。 */
         private boolean done;
 
         LimitedBodySubscriber(int limit) {

@@ -3,6 +3,11 @@ package com.shiwushop.marketing.vo;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+/**
+ * @param items 当前返回的明细列表
+ * @param hasMore 当前结果页之后是否还有记录
+ * @param nextAfterId 请求下一页时携带的 ID 游标
+ */
 public record PointRedemptionPage(
     /** 当前对象的明细列表。 */
     List<PointRedemption> items,
@@ -11,6 +16,15 @@ public record PointRedemptionPage(
     /** 下一页的起始 ID 游标。 */
     Long nextAfterId
 ) {
+    /**
+     * @param orderId 订单 ID
+     * @param participationId 营销活动参与记录 ID
+     * @param activitySkuId 活动 SKU ID
+     * @param spentPointUnits 已消费的积分最小单位数
+     * @param returnedPointUnits 已返还的积分最小单位数
+     * @param status 积分兑换当前的状态
+     * @param createdAt 记录的创建时间
+     */
     public record PointRedemption(
         /** 关联订单 ID。 */
         long orderId,

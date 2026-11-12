@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/users/password/reset")
 @RequiredArgsConstructor
 public class PasswordResetController {
+    /** 已验证手机号的密码找回。 */
     private final PasswordResetService service;
 
     /** 校验手机号格式后发送找回码，不通过发送结果公开手机号是否已绑定。 */

@@ -26,13 +26,21 @@ import java.util.Map;
 
 @Service
 public class DiscoveryService {
+    /** 调用 OpenSearch 查询、写入和维护搜索索引。 */
     private final SearchGateway search;
+    /** 生成和核验商品发现分页游标。 */
     private final DiscoveryCursor cursors;
+    /** 读写商品、品牌关系和销量，并查询公开商品列表。 */
     private final ProductMapper products;
+    /** 读写商品品牌，并按商品分类提供公开品牌列表。 */
     private final BrandMapper brands;
+    /** 处理店铺的公开读取、管理及归属变更。 */
     private final ShopService shops;
+    /** 维护商品分类树并提供可见分类的导航和详情。 */
     private final CategoryService categories;
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper json;
+    /** 是否允许通过搜索索引提供商品发现查询，默认关闭。 */
     private final boolean enabled;
 
     /** 注入搜索网关与数据库核对依赖；配置开关控制发现接口是否对外提供服务。 */

@@ -29,16 +29,27 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class MarketingActivityServiceImpl implements MarketingActivityService, ProductArchiveConstraint {
+    /** 管理活动版本、适用商品、优惠规则、预算提案和审核记录的持久化。 */
     private final MarketingActivityMapper mapper;
+    /** 提供活动预算、余额调整和审计的数据库操作。 */
     private final MarketingBudgetMapper budgets;
+    /** 公共设施只请求权限判断。 */
     private final AccountSecurity security;
+    /** 商家归属检查。 */
     private final MerchantShopAccess access;
+    /** 处理店铺的公开读取、管理及归属变更。 */
     private final ShopService shops;
+    /** 交易使用的商品快照、规格和可售性。 */
     private final TradingProductService products;
+    /** 查询和初始化会员账户，提供等级、成长值与积分明细。 */
     private final MemberAccountService members;
+    /** 提供营销功能开关。 */
     private final MarketingSettings settings;
+    /** 计算活动草稿及请求内容的摘要，供幂等核对。 */
     private final ActivityContentHash hash;
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper json;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     /** 商品归档调用方已锁店铺及商品；逐项当前读保留活动、参与和退款责任。 */
@@ -84,6 +95,10 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
         throw new BusinessException(400, message, Map.of("reason", "INVALID_ARGUMENT"), null);
     }
 
+    /**
+     * @param full 本次计算是否覆盖完整的可处理范围
+     * @param budgets 活动各承担方的预算明细
+     */
     private record Content(ActivityAdminVO full, List<MarketingBudget> budgets) {
     }
 

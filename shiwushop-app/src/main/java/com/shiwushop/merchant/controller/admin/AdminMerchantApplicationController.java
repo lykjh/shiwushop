@@ -21,8 +21,11 @@ import java.util.List;
 @RequestMapping("/admin/merchant-applications")
 @RequiredArgsConstructor
 public class AdminMerchantApplicationController {
+    /** 处理商家入驻资料、私有证照、审核和资质撤回。 */
     private final MerchantApplicationService applications;
+    /** 读取图片前校验所有者或公开引用，不参与上传和重新编码。 */
     private final MediaReadService media;
+    /** 从当前登录请求核验管理权限。 */
     private final AdminAuth adminAuth;
 
     @GetMapping

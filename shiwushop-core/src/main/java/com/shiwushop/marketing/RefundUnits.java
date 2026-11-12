@@ -10,6 +10,12 @@ public final class RefundUnits {
     private RefundUnits() {
     }
 
+    /**
+     * @param from 起始时间或筛选范围的下界
+     * @param to 结束时间或筛选范围的上界
+     * @param cashMinor 现金金额的最小货币单位数，人民币按分计
+     * @param pointUnits 积分最小单位数，100 单位为 1 积分
+     */
     public record Range(int from, int to, long cashMinor, long pointUnits) {
     }
 

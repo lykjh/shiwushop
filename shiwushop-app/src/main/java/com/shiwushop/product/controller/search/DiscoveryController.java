@@ -21,6 +21,7 @@ import java.util.List;
 @RequestMapping("/discovery/products")
 @RequiredArgsConstructor
 public class DiscoveryController {
+    /** 查询商品发现列表并核对搜索结果当前的商品状态。 */
     private final DiscoveryService discovery;
 
     /**

@@ -1,27 +1,26 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.shiwushop.trade.mapper.order.OrderMapper">
-    <sql id="summaryColumns">
-        SELECT o.id, o.shop_id AS shopId, s.name AS shopName,
-               o.total_amount AS totalAmount, o.status,o.business_type,o.settlement_kind,o.fulfillment_state,o.member_level_code,
-               COALESCE(o.original_amount,o.total_amount) original_amount,o.discount_amount,
-               (SELECT COUNT(*) FROM order_items item WHERE item.order_id = o.id) AS itemCount
-    </sql>
-
     <select id="selectBuyerSlice" resultType="com.shiwushop.trade.vo.order.OrderSummaryVO">
-        <include refid="summaryColumns"/>
+        SELECT o.id, o.shop_id AS shopId, s.name AS shopName,
+        o.total_amount AS totalAmount, o.status,
+        o.pay_expires_at AS payExpiresAt,
+        (SELECT COUNT(*) FROM order_items item WHERE item.order_id = o.id) AS itemCount
         FROM orders o
         LEFT JOIN shops s ON s.id = o.shop_id
         WHERE o.user_id = #{userId}
         <if test="beforeId != null">
             AND (o.created_at &lt; #{beforeCreatedAt}
-                 OR (o.created_at = #{beforeCreatedAt} AND o.id &lt; #{beforeId}))
+            OR (o.created_at = #{beforeCreatedAt} AND o.id &lt; #{beforeId}))
         </if>
         ORDER BY o.created_at DESC, o.id DESC LIMIT #{limit}
     </select>
 
     <select id="selectMerchantSlice" resultType="com.shiwushop.trade.vo.order.OrderSummaryVO">
-        <include refid="summaryColumns"/>
+        SELECT o.id, o.shop_id AS shopId, s.name AS shopName,
+               o.total_amount AS totalAmount, o.status,o.business_type,o.settlement_kind,o.fulfillment_state,o.member_level_code,
+               COALESCE(o.original_amount,o.total_amount) original_amount,o.discount_amount,
+               (SELECT COUNT(*) FROM order_items item WHERE item.order_id = o.id) AS itemCount
         FROM orders o
         JOIN shops s ON s.id = o.shop_id
         WHERE o.shop_id = #{shopId}

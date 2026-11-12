@@ -19,9 +19,13 @@ import java.util.Objects;
 @Service
 @RequiredArgsConstructor
 public class ReconciliationIssueService {
+    /** 查询、认领和关闭支付对账差异单。 */
     private final ReconciliationIssueMapper issues;
+    /** 保存支付对账差异关联的账单与核对证据。 */
     private final ReconciliationEvidenceMapper evidence;
+    /** 保存平台处理支付对账差异时的操作审计。 */
     private final ReconciliationAuditMapper audits;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     /** 以ID倒序读取差异，不改变处理状态。 */

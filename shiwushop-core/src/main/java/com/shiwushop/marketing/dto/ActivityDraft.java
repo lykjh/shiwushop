@@ -7,6 +7,18 @@ import jakarta.validation.constraints.*;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+/**
+ * @param name 营销活动的名称
+ * @param type 营销活动的类型代码
+ * @param startAt 活动或业务期间的开始时间
+ * @param endAt 活动或业务期间的结束时间
+ * @param eligibleLevelCodes 可参与活动或获得权益的会员等级代码列表
+ * @param rulesText 活动规则的保存文本
+ * @param scopes 活动规则适用的 SKU 范围
+ * @param tiers 活动配置的各个优惠档位
+ * @param couponRule 活动的优惠券发放、使用和有效期规则
+ * @param budgetProposals 活动待确认的预算提案
+ */
 public record ActivityDraft(
     /** 名称。 */
     @NotBlank @Size(max = 120) String name,

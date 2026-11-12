@@ -24,7 +24,9 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @RequestMapping("/admin/members")
 public class AdminMemberController {
+    /** 处理管理员对成长值和积分的人工调整并保留审计证据。 */
     private final MemberAdministrationService administration;
+    /** 查询和初始化会员账户，提供等级、成长值与积分明细。 */
     private final MemberAccountService accounts;
 
     @GetMapping("/{userId}")

@@ -30,14 +30,23 @@ import java.util.HexFormat;
 @Service
 @RequiredArgsConstructor
 public class MarketingStockServiceImpl implements MarketingStockService {
+    /** 维护活动库存池余额及划转、占用与消耗流水。 */
     private final MarketingStockMapper mapper;
+    /** 管理活动版本、适用商品、优惠规则、预算提案和审核记录的持久化。 */
     private final MarketingActivityMapper activities;
+    /** 公共设施只请求权限判断。 */
     private final AccountSecurity security;
+    /** 商家归属检查。 */
     private final MerchantShopAccess access;
+    /** 交易使用的商品快照、规格和可售性。 */
     private final TradingProductService products;
+    /** 库存、流水和销量由商品模块维护，加入下单、取消或退款的现有事务。 */
     private final ProductStockService normalStock;
+    /** 提供营销功能开关。 */
     private final MarketingSettings settings;
+    /** 计算活动草稿及请求内容的摘要，供幂等核对。 */
     private final ActivityContentHash hash;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     private void readAccess(Long actor, Long shop) {

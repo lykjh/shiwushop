@@ -18,8 +18,11 @@ import java.time.LocalDateTime;
 @Service
 @RequiredArgsConstructor
 public class AdminAccountStatusService {
+    /** 持久化登录账号状态、密码哈希和会话鉴权版本。 */
     private final UserAccountMapper accounts;
+    /** 记录管理员操作账号的审计与处理事项。 */
     private final AdminAccountActionMapper actions;
+    /** 读取和更新账号状态、角色与会话鉴权版本的 Redis 缓存。 */
     private final AccountAuthCache authCache;
 
     @Transactional(timeout = 30)

@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/admin/after-sale-timeouts")
 @RequiredArgsConstructor
 public class AdminAfterSaleTimeoutController {
+    /** 登记售后阶段期限，并处理到期后生成的平台待办。 */
     private final AfterSaleTimeoutService service;
 
     /** 管理员按游标读取售后超时待办。 */

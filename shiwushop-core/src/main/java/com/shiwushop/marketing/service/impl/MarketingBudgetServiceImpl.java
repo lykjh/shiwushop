@@ -24,11 +24,17 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class MarketingBudgetServiceImpl implements MarketingBudgetService {
+    /** 提供活动预算、余额调整和审计的数据库操作。 */
     private final MarketingBudgetMapper mapper;
+    /** 公共设施只请求权限判断。 */
     private final AccountSecurity security;
+    /** 商家归属检查。 */
     private final MerchantShopAccess shops;
+    /** 提供营销功能开关。 */
     private final MarketingSettings settings;
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper json;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     private void access(Long actor, Long shopId, boolean write) {

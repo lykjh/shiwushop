@@ -7,6 +7,12 @@ import java.math.BigDecimal;
 
 import tools.jackson.databind.annotation.JsonDeserialize;
 
+/**
+ * @param party 费用或预算的承担方
+ * @param shopId 店铺 ID
+ * @param budgetAmount 活动承担方的预算金额，单位为元
+ * @param platformShareBp 平台承担比例，单位为基点，10000 基点为 100%
+ */
 public record BudgetProposal(
     /** 预算承担方：PLATFORM 平台、MERCHANT 商家。 */
     @NotNull @Pattern(regexp = "PLATFORM|MERCHANT") String party,

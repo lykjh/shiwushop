@@ -5,6 +5,10 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+/**
+ * @param id 滑块验证 ID
+ * @param track 滑块验证提交的拖动轨迹
+ */
 public record CaptchaVerifyDTO(
     /* 待验证的验证码挑战 ID。 */
     @NotBlank @Size(max = 128) String id,

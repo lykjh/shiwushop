@@ -11,6 +11,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Configuration
 public class WebSecurityConfig {
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper objectMapper;
 
     public WebSecurityConfig(ObjectMapper objectMapper) {

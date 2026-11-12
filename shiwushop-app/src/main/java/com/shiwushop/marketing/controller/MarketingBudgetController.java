@@ -17,6 +17,7 @@ import java.util.List;
 @RequiredArgsConstructor
 @RequestMapping({"/admin/marketing", "/merchant/shops/{shopId}/marketing"})
 public class MarketingBudgetController {
+    /** shopId为空表示管理员入口，否则始终核对当前店主。 */
     private final MarketingBudgetService budgets;
 
     @GetMapping("/activities/{activityId}/budgets")

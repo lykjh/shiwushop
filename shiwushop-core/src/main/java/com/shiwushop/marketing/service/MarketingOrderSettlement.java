@@ -7,6 +7,7 @@ import java.util.Map;
 
 /** 由持有订单锁的调用方在同一事务内调用；状态去重归订单／售后层，不能直接重放结算。 */
 public interface MarketingOrderSettlement {
+    /** 校验活动下单来源并准备参与记录、团单或砍价关联，供订单结算使用。 */
     MarketingOrderSource prepareSource(Long userId, String businessType, Long activitySkuId,
                                        int quantity, Long groupId, Long bargainId, String requestKey);
 

@@ -34,7 +34,9 @@ public class CategoryServiceImpl implements CategoryService, com.shiwushop.merch
         detail(categoryId);
     }
 
+    /** 持久化商品分类，并提供分类树变更的互斥锁。 */
     private final CategoryMapper categoryMapper;
+    /** 保存物流与搜索的待投递事件、认领租约和处理进度。 */
     private final OutboxEventMapper outboxEventMapper;
 
     /**

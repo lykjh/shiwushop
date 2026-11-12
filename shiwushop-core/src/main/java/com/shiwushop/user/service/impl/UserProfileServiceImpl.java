@@ -17,9 +17,13 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class UserProfileServiceImpl implements UserProfileService {
+    /** 持久化用户公开资料及私有邮箱字段。 */
     private final UserProfileMapper profiles;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accounts;
+    /** 校验媒体的所有者、用途和可引用状态。 */
     private final MediaAssetAccess media;
+    /** 加密和解密业务私密字段。 */
     private final PrivacyCipher privacy;
 
     /** 只读取当前有效账号的资料。 */

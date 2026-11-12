@@ -15,7 +15,9 @@ import java.time.ZoneOffset;
 @Service
 @RequiredArgsConstructor
 public class MarketingParticipationQueryServiceImpl implements MarketingParticipationQueryService {
+    /** 读取用户营销参与及积分兑换的历史记录。 */
     private final MarketingParticipationQueryMapper mapper;
+    /** 提供营销功能开关。 */
     private final MarketingSettings settings;
 
     @Override

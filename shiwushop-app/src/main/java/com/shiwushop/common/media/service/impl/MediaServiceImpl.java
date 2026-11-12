@@ -38,10 +38,15 @@ public class MediaServiceImpl implements MediaService {
     private static final long MAX_BYTES = 10L * 1024 * 1024;
     /** 图片解码前校验的总像素上限，单位为像素（宽乘高），限制解码内存占用。 */
     private static final long MAX_PIXELS = 20_000_000;
+    /** 保存上传媒体的归属、用途、可用状态和文件存储键。 */
     private final MediaAssetMapper assets;
+    /** 公共设施只请求权限判断。 */
     private final AccountSecurity accounts;
+    /** 限制本实例正在进行的图片解码和重编码任务数，默认 2 个。 */
     private final Semaphore uploadSlots;
+    /** 限制本实例已接纳的图片上传总数，包含处理中的任务和排队任务，默认合计 18 个。 */
     private final Semaphore admittedUploads;
+    /** 图片上传排队等待处理许可的最长时间，单位为毫秒，默认 10000。 */
     private final long waitMillis;
 
     /** 分别限制重处理并发和等待人数，防止批量请求立即被拒绝或无限占用请求线程。 */
@@ -58,6 +63,7 @@ public class MediaServiceImpl implements MediaService {
         this.waitMillis = waitMillis;
     }
 
+    /** 本地上传媒体的存储根目录，默认 ./local-data/media。 */
     @Value("${shop.media.root:./local-data/media}")
     private String storageRoot;
 
@@ -237,6 +243,11 @@ public class MediaServiceImpl implements MediaService {
         }
     }
 
+    /**
+     * @param image 当前媒体或解码后的图片内容
+     * @param format 文档、图片或内容的格式
+     * @param mimeType 文件的媒体类型
+     */
     private record DecodedImage(BufferedImage image, String format, String mimeType) {
     }
 }

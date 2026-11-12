@@ -26,11 +26,17 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class RegisterServiceImpl implements RegisterService {
+    /** 持久化用户公开资料及私有邮箱字段。 */
     private final UserProfileMapper userProfileMapper;
+    /** 持久化登录账号状态、密码哈希和会话鉴权版本。 */
     private final UserAccountMapper userAccountMapper;
+    /** 检查注册入口是否还有可用请求令牌。 */
     private final RegisterRateLimiter registerRateLimiter;
+    /** 按账号、会话与共享出口的风险决定挑战或限制。 */
     private final AuthRiskLimiter authRiskLimiter;
+    /** 提供滑块图像、轨迹验证和一次性凭证消费。 */
     private final CaptchaService captchaService;
+    /** 以 BCrypt 保存密码哈希并校验提交的密码。 */
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
 
     /**

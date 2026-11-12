@@ -5,6 +5,10 @@ import java.util.List;
 import jakarta.validation.constraints.*;
 import org.hibernate.validator.constraints.CodePointLength;
 
+/**
+ * @param content 用户提交或系统展示的正文内容
+ * @param imageMediaIds 关联图片的媒体 ID 列表
+ */
 public record ReviewFollowUpDTO(
     /** 评价正文。 */
     @NotBlank @CodePointLength(max = 2000) String content,

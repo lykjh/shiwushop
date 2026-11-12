@@ -23,7 +23,9 @@ public class PhoneRegistrationTicketStore {
     private static final DefaultRedisScript<Long> CONSUME = new DefaultRedisScript<>(
             "if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end; " +
                     "return redis.call('DEL', KEYS[1])", Long.class);
+    /** 为首次手机号注册生成随机票据。 */
     private final SecureRandom random = new SecureRandom();
+    /** 使用字符串键值和 Lua 脚本访问 Redis。 */
     private final StringRedisTemplate redis;
 
     public PhoneRegistrationTicketStore(StringRedisTemplate redis) {

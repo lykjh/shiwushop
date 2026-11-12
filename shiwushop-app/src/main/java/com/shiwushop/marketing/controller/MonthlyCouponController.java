@@ -18,6 +18,7 @@ import java.util.Set;
 @RestController
 @RequiredArgsConstructor
 public class MonthlyCouponController {
+    /** 按月登记和发放会员优惠券。 */
     private final MonthlyCouponService benefits;
 
     @GetMapping("/members/me/monthly-benefits")

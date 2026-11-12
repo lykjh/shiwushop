@@ -15,11 +15,17 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class OrderRewardServiceImpl implements OrderRewardService {
+    /** 读写订单、付款和履约状态，并提供取消与到期任务查询。 */
     private final OrderMapper orders;
+    /** 读取订单明细、优惠分摊和会员权益核对所需的数据。 */
     private final OrderItemMapper items;
+    /** 读写订单包裹、收货状态和自动确认收货待处理数据。 */
     private final ShipmentMapper shipments;
+    /** 售后所需的订单事实及支付依据。 */
     private final AfterSaleOrderService paymentFacts;
+    /** 所有权益写入加入调用方事务。 */
     private final MemberRewardService rewards;
+    /** 供管理员查询和重试权益任务，并为后台任务提供认领与释放操作。 */
     private final MemberTaskService tasks;
 
     /** 与付款/退款持同一个订单锁；补发和冲回一并提交。 */

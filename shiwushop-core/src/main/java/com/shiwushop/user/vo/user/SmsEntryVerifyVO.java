@@ -1,6 +1,12 @@
 package com.shiwushop.user.vo.user;
 
-/** 已有绑定直接登录；首次使用只返回短期设密码票据。 */
+/** 已有绑定直接登录；首次使用只返回短期设密码票据。
+ * @param state 短信验证当前的状态
+ * @param id 短信验证 ID
+ * @param username 登录账号的用户名
+ * @param registrationTicket 未绑定手机号验证通过后使用的一次性注册票据
+ * @param expiresInSeconds 返回时的剩余有效时间，单位为秒
+ */
 public record SmsEntryVerifyVO(
     /** LOGGED_IN 已登录，或 SET_PASSWORD_REQUIRED 需设置密码完成注册。 */
     String state,

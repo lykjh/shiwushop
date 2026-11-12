@@ -60,11 +60,17 @@ public class SmsChallengeStore {
             return 0
             """, Long.class);
 
+    /** 使用字符串键值和 Lua 脚本访问 Redis。 */
     private final StringRedisTemplate redis;
+    /** 同一发码目标两次发送之间的冷却时长，单位为毫秒，默认 60000。 */
     private final long cooldownMillis;
+    /** 短信发送次数的统计窗口，单位为毫秒，默认 3600000。 */
     private final long windowMillis;
+    /** 短信验证码的有效时间，单位为毫秒，默认 300000。 */
     private final long codeMillis;
+    /** 同一发码目标在统计窗口内允许的发送次数，默认 10 次。 */
     private final int sendsPerWindow;
+    /** 单次验证码可记录的失败次数上限，默认 5 次。 */
     private final int failuresPerCode;
 
     public SmsChallengeStore(StringRedisTemplate redis,

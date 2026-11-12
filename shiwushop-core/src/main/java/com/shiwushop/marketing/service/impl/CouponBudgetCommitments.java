@@ -20,8 +20,11 @@ import java.util.*;
 @Component
 @RequiredArgsConstructor
 public class CouponBudgetCommitments {
+    /** 管理活动版本、适用商品、优惠规则、预算提案和审核记录的持久化。 */
     private final MarketingActivityMapper activities;
+    /** 保存优惠预算预占、释放及对应的余额流水。 */
     private final MarketingBudgetHoldMapper holds;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     /** 发券时冻结可兑现的承担额度，防止券已发出后才发现预算不足。 */

@@ -5,12 +5,27 @@ import org.apache.ibatis.annotations.*;
 import java.time.LocalDateTime;
 import java.util.List;
 
+/** 读取可积分兑换商品及其库存与兑换条件。 */
 public interface MarketingPointProductMapper {
+    /**
+     * @param activityId 营销活动 ID
+     * @param activitySkuId 活动 SKU ID
+     * @param skuId 商品 SKU ID
+     * @param productName 商品展示名称
+     * @param coverMediaId 商品封面的媒体 ID
+     * @param shopId 店铺 ID
+     * @param pointCostUnits 兑换所需的积分最小单位数
+     * @param perUserLimit 每个用户允许使用或购买的次数、数量上限
+     * @param availableQuantity 当前可使用的库存件数
+     * @param startAt 活动或业务期间的开始时间
+     * @param endAt 活动或业务期间的结束时间
+     */
     record PointProductRow(Long activityId, Long activitySkuId, Long skuId, String productName,
                            Long coverMediaId, Long shopId, long pointCostUnits, Integer perUserLimit,
                            int availableQuantity, LocalDateTime startAt, LocalDateTime endAt) {
     }
 
+    /** 按店铺和游标查询可兑换的活动商品、积分成本及库存。 */
     @Select("""
             <script>SELECT a.id activity_id,s.id activity_sku_id,s.sku_id,p.name product_name,
               image.media_id cover_media_id,p.shop_id,s.point_cost_units,s.per_user_limit,

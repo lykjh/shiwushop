@@ -10,6 +10,7 @@ import java.util.List;
 @Repository
 @RequiredArgsConstructor
 public class JdbcAfterSaleSettlementFacts implements AfterSaleSettlementFacts {
+    /** 使用当前数据库连接执行 SQL 和映射结果。 */
     private final JdbcTemplate jdbc;
 
     @Override

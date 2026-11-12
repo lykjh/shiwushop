@@ -23,8 +23,11 @@ public class CaptchaProofStore {
     /** 登录滑块凭证的 Redis 键前缀，后接凭证摘要，值为绑定的 Session 摘要。 */
     private static final String PROOF_PREFIX = "shiwushop:captcha:login:proof:";
 
+    /** 使用字符串键值和 Lua 脚本访问 Redis。 */
     private final StringRedisTemplate redis;
+    /** 使用 Redis 执行令牌桶和风控次数限制。 */
     private final RateLimiter rateLimiter;
+    /** 生成一次性滑块验证凭证。 */
     private final SecureRandom random = new SecureRandom();
 
     /** 先标记原滑块已使用，再保存与 Session 摘要绑定的随机短期凭证。 */

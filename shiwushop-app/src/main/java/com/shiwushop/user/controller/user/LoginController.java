@@ -25,7 +25,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/users")
 @RequiredArgsConstructor
 public class LoginController {
+    /** 用户名密码登录。 */
     private final LoginService loginService;
+    /** 当前账号的资料与密码维护。 */
     private final AccountService accountService;
 
     /** 返回 Spring Security 为当前请求建立的 CSRF 令牌。 */

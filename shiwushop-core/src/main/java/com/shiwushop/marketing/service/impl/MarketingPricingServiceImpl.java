@@ -22,27 +22,49 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class MarketingPricingServiceImpl implements MarketingPricingService {
+    /** 为报价和锁内结算查询活动价、优惠券、预算及已用额度。 */
     private final MarketingPricingMapper mapper;
+    /** 管理活动版本、适用商品、优惠规则、预算提案和审核记录的持久化。 */
     private final MarketingActivityMapper activities;
+    /** 读取可公开展示的活动、商品范围和优惠规则。 */
     private final MarketingActivityPublicMapper details;
+    /** 计算活动草稿及请求内容的摘要，供幂等核对。 */
     private final ActivityContentHash hash;
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper json;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
     /** 报价计算使用的零金额，单位为元，保留两位小数。 */
     private static final BigDecimal ZERO = new BigDecimal("0.00");
     /** 报价原始总金额上限，单位为元，与 DECIMAL(18,2) 的最大值一致。 */
     private static final BigDecimal MAX_AMOUNT = new BigDecimal("9999999999999999.99");
 
+    /**
+     * @param activity 关联的营销活动
+     * @param kind 当前动作、记录或来源的类型
+     * @param coupon 关联的优惠券及其规则
+     * @param tier 当前命中的优惠门槛档位
+     * @param amount 本次操作涉及的金额，单位为元
+     * @param snapshot 本次业务生成或读取的快照
+     */
     private record Raw(Long activity, String kind, Long coupon, Long tier, BigDecimal amount, String snapshot) {
     }
 
+    /**
+     * @param sku 商品的具体销售规格记录
+     * @param benefit 当前优惠或会员权益
+     */
     private record ItemDiscount(Long sku, Raw benefit) {
     }
 
     private static class Item {
+        /** 计算当前报价项所用的原始结算明细。 */
         final Line line;
+        /** unitPrice 表示单件商品的销售金额，单位为元。payable 表示应付金额。 */
         BigDecimal unitPrice, payable;
+        /** 活动 SKU ID。 */
         Long activitySku;
+        /** 当前报价项已应用的各笔优惠明细。 */
         final List<Raw> discounts = new ArrayList<>();
 
         Item(Line line) {

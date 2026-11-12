@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @RequestMapping("/merchant/shops/{shopId}/marketing/activities/{id}/agreement")
 public class MarketingAgreementController {
+    /** 管理营销活动草稿、审批、商家协议和启停状态。 */
     private final MarketingActivityService activities;
 
     @PutMapping

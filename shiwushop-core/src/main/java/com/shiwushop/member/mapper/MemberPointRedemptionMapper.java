@@ -5,16 +5,39 @@ import org.apache.ibatis.annotations.*;
 
 import java.util.List;
 
+/** 保存并追溯积分消费、返还、欠额和抵扣之间的分摊关系。 */
 public interface MemberPointRedemptionMapper {
+    /**
+     * @param id 积分兑换 ID
+     * @param lotId 会员积分来源批次 ID
+     * @param units 账本中记录的积分最小单位数
+     * @param returnedUnits 已返还的积分最小单位数
+     */
     record SpendAllocation(Long id, Long lotId, long units, long returnedUnits) {
     }
 
+    /**
+     * @param id 积分兑换 ID
+     * @param lotId 会员积分来源批次 ID
+     * @param originalId 当前变更引用的原记录 ID
+     * @param units 账本中记录的积分最小单位数
+     * @param offsetUnits 用于抵扣欠额的积分最小单位数
+     * @param repaidUnits 已归还的积分最小单位数
+     */
     record DebtSource(Long id, Long lotId, Long originalId, long units, long offsetUnits, long repaidUnits) {
     }
 
+    /**
+     * @param id 积分兑换 ID
+     * @param lotId 会员积分来源批次 ID
+     * @param units 账本中记录的积分最小单位数
+     * @param repaidUnits 已归还的积分最小单位数
+     * @param reversedUnits 已冲回的积分最小单位数
+     */
     record DebtOffset(Long id, Long lotId, long units, long repaidUnits, long reversedUnits) {
     }
 
+    /** 按积分流水来源键读取原消费分摊及已返还量。 */
     @Select("""
             SELECT a.id,a.lot_id,a.units,
               COALESCE((SELECT SUM(r.units) FROM member_point_allocations r
@@ -25,6 +48,7 @@ public interface MemberPointRedemptionMapper {
             """)
     List<SpendAllocation> spendAllocations(String sourceKey);
 
+    /** 读取指定积分批次的消费分摊及已返还量。 */
     @Select("""
             SELECT a.id,a.lot_id,a.units,
               COALESCE((SELECT SUM(r.units) FROM member_point_allocations r
@@ -34,6 +58,7 @@ public interface MemberPointRedemptionMapper {
             """)
     List<SpendAllocation> lotSpends(long lotId);
 
+    /** 查询指定消费分摊产生的积分欠额及已抵扣量。 */
     @Select("""
             SELECT d.id,d.lot_id,d.original_allocation_id original_id,d.units,
               COALESCE((SELECT SUM(o.units) FROM member_point_allocations o
@@ -49,6 +74,7 @@ public interface MemberPointRedemptionMapper {
             """)
     List<DebtSource> debtSources(long spendId);
 
+    /** 查询用户账户中的积分欠额及相关抵扣数据。 */
     @Select("""
             SELECT d.id,d.lot_id,d.original_allocation_id original_id,d.units,
               COALESCE((SELECT SUM(o.units) FROM member_point_allocations o
@@ -64,6 +90,7 @@ public interface MemberPointRedemptionMapper {
             """)
     List<DebtSource> accountDebts(long userId);
 
+    /** 读取指定欠额的抵扣分摊及已返还量。 */
     @Select("""
             SELECT o.id,o.lot_id,o.units,
               COALESCE((SELECT SUM(r.units) FROM member_point_allocations r
@@ -75,6 +102,7 @@ public interface MemberPointRedemptionMapper {
             """)
     List<DebtOffset> debtOffsets(long debtId);
 
+    /** 读取指定批次产生的欠额抵扣及已返还量。 */
     @Select("""
             SELECT o.id,o.lot_id,o.units,
               COALESCE((SELECT SUM(r.units) FROM member_point_allocations r
@@ -86,9 +114,11 @@ public interface MemberPointRedemptionMapper {
             """)
     List<DebtOffset> lotDebtOffsets(long lotId);
 
+    /** 按 ID 加锁读取积分批次。 */
     @Select("SELECT * FROM member_point_lots WHERE id=#{id} FOR UPDATE")
     MemberPointLot lockLot(long id);
 
+    /** 保存积分分摊及其引用的原分摊、序号和数量。 */
     @Insert("""
             INSERT INTO member_point_allocations(entry_id,lot_id,original_allocation_id,allocation_kind,allocation_ordinal,units)
             VALUES(#{entryId},#{lotId},#{originalId},#{kind},#{ordinal},#{units})
@@ -97,6 +127,7 @@ public interface MemberPointRedemptionMapper {
                         @Param("originalId") long originalId, @Param("kind") String kind,
                         @Param("ordinal") int ordinal, @Param("units") long units);
 
+    /** 汇总指定积分流水已登记的返还量。 */
     @Select("""
             SELECT COALESCE(SUM(units),0) FROM member_point_allocations
             WHERE entry_id=#{entryId} AND allocation_kind='RETURN'

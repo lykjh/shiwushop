@@ -35,9 +35,13 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Slf4j
 public class MemberAccountServiceImpl implements MemberAccountService {
+    /** 持久化会员账户、等级历史、成长账本、积分批次和奖励任务。 */
     private final MemberMapper mapper;
+    /** 提供会员功能开关和奖励开始时间。 */
     private final MemberSettings settings;
+    /** 公共设施只请求权限判断。 */
     private final AccountSecurity security;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     @Override

@@ -25,10 +25,15 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
 public class ProductStockServiceImpl implements ProductStockService {
+    /** 读写商品 SKU，并提供受库存条件约束的数量更新。 */
     private final SkuMapper skus;
+    /** 读写商品、品牌关系和销量，并查询公开商品列表。 */
     private final ProductMapper products;
+    /** 保存和查询 SKU 的各类库存增减流水。 */
     private final InventoryMovementMapper movements;
+    /** 保存物流与搜索的待投递事件、认领租约和处理进度。 */
     private final OutboxEventMapper outbox;
+    /** 商家归属检查。 */
     private final MerchantShopAccess shops;
 
     /** 活动划拨只改普通池；调用方在同一事务内改活动池并写对应流水。 */

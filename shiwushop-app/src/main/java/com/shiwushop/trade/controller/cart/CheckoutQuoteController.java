@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @RequestMapping("/checkouts/quote")
 public class CheckoutQuoteController {
+    /** 提供订单提交前的金额、优惠及可用性预览。 */
     private final CheckoutQuoteService quotes;
 
     @PostMapping

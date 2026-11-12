@@ -19,8 +19,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class ShopReturnProfileServiceImpl implements ShopReturnProfileService {
+    /** 商家归属检查。 */
     private final MerchantShopAccess access;
+    /** 保存店铺退货收件与联系方式的加密资料。 */
     private final ShopReturnProfileMapper mapper;
+    /** 加密和解密业务私密字段。 */
     private final PrivacyCipher cipher;
 
     /** 只读授权当前店主并返回其店铺的完整资料。 */

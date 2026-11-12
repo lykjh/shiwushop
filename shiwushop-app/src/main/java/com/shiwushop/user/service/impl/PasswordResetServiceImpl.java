@@ -34,19 +34,36 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     private static final String PURPOSE = "password-reset";
     /** Session 中保存密码重设授权信息的属性名。 */
     private static final String GRANT = "passwordResetGrant";
+    /** 计算手机号查找摘要并定位已绑定账号。 */
     private final PhoneLookup phones;
+    /** 保存手机号密文和用于查找已绑定账号的摘要。 */
     private final PhoneBindingMapper bindings;
+    /** 持久化登录账号状态、密码哈希和会话鉴权版本。 */
     private final UserAccountMapper accounts;
+    /** 保存短信验证码挑战、发码冷却和核验次数。 */
     private final SmsChallengeStore challenges;
+    /** 检查发码预算并向短信渠道发出验证码请求。 */
     private final SmsCodeDelivery delivery;
+    /** 检查登录入口是否还有可用请求令牌。 */
     private final LoginRateLimiter loginLimiter;
+    /** 使用 Redis 执行令牌桶和风控次数限制。 */
     private final RateLimiter limiter;
+    /** 读取和更新账号状态、角色与会话鉴权版本的 Redis 缓存。 */
     private final AccountAuthCache authCache;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock clock;
+    /** 生成密码重置流程使用的随机票据。 */
     private final SecureRandom random = new SecureRandom();
+    /** 以 BCrypt 保存密码哈希并校验提交的密码。 */
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder();
 
-    /** Session 存票据摘要而非原文；手机号也只保留 HMAC，支持 Redis Session 跨实例存取。 */
+    /** Session 存票据摘要而非原文；手机号也只保留 HMAC，支持 Redis Session 跨实例存取。
+     * @param userId 用户 ID
+     * @param phoneDigest 用于匹配手机号的摘要
+     * @param authVersion 用于识别失效登录会话的账号鉴权版本
+     * @param ticketDigest 用于核验一次性票据的摘要
+     * @param expiresAt 凭证、活动资格或记录的失效时间
+     */
     private record Grant(Long userId, String phoneDigest, int authVersion,
                          String ticketDigest, Instant expiresAt) implements Serializable {
     }

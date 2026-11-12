@@ -24,13 +24,25 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
 public class MemberPointRedemptionLedger implements MemberPointRedemptionService {
+    /**
+     * @param lotId 会员积分来源批次 ID
+     * @param originalId 当前变更引用的原记录 ID
+     * @param kind 当前动作、记录或来源的类型
+     * @param ordinal 同一业务记录下的分摊或发放顺序号
+     * @param units 账本中记录的积分最小单位数
+     */
     private record LinkedAllocation(long lotId, long originalId, String kind, int ordinal, long units) {
     }
 
+    /** 持久化会员账户、等级历史、成长账本、积分批次和奖励任务。 */
     private final MemberMapper mapper;
+    /** 保存并追溯积分消费、返还、欠额和抵扣之间的分摊关系。 */
     private final MemberPointRedemptionMapper redemption;
+    /** 查询和初始化会员账户，提供等级、成长值与积分明细。 */
     private final MemberAccountService accounts;
+    /** 入账、退款和过期共用一处账本写入。 */
     private final MemberPointLedger points;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
     @Override

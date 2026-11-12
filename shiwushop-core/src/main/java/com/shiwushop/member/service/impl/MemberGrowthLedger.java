@@ -13,6 +13,7 @@ import java.time.LocalDateTime;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
 public class MemberGrowthLedger {
+    /** 持久化会员账户、等级历史、成长账本、积分批次和奖励任务。 */
     private final MemberMapper mapper;
 
     /** 账户锁内追加流水并重算等级，退款与人工调整共用同一余额/历史逻辑。 */

@@ -19,9 +19,13 @@ import java.time.LocalDateTime;
 public class ShipmentConfirmConsumer {
     /** 自动收货业务的消费去重身份，用于 consumed_events，与 Broker 消费者组配置区分。 */
     private static final String CONSUMER = "shipment-auto-confirm";
+    /** 保存物流与搜索的待投递事件、认领租约和处理进度。 */
     private final OutboxEventMapper outbox;
+    /** 保存消息消费标记，供消费者识别已经处理的事件。 */
     private final ConsumedEventMapper consumed;
+    /** 处理商家发货、包裹查询和买家确认收货。 */
     private final ShipmentService shipmentService;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock clock;
 
     /** 消费物流自动确认事件；去重记录和收货状态在同一事务提交。 */

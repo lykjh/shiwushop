@@ -5,6 +5,20 @@ import java.time.ZoneOffset;
 
 import com.shiwushop.member.model.MemberPointEntry;
 
+/**
+ * @param id 积分流水 ID
+ * @param eventKind 流水或任务事件的业务类型
+ * @param orderId 订单 ID
+ * @param afterSaleCaseId 售后申请 ID
+ * @param availableDelta 可用余额或数量的变化量
+ * @param heldDelta 本次操作导致的占用余额变化量
+ * @param debtDelta 积分欠额的变化量
+ * @param availableAfter 变动后的可用余额
+ * @param heldAfter 本次操作后的占用余额
+ * @param debtAfter 本次处理后的积分欠额
+ * @param createdAt 记录的创建时间
+ * @param reason 积分流水此次处理或状态变化的原因
+ */
 public record MemberPointEntryVO(
     /** 积分账本流水 ID。 */
     Long id,

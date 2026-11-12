@@ -6,7 +6,27 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
+/** 读取砍价详情及用户自己的砍价参与记录。 */
 public interface MarketingBargainQueryMapper {
+    /**
+     * @param id 砍价单 ID
+     * @param activityId 营销活动 ID
+     * @param activitySkuId 活动 SKU ID
+     * @param skuId 商品 SKU ID
+     * @param participationId 营销活动参与记录 ID
+     * @param orderId 订单 ID
+     * @param status 砍价单当前的状态
+     * @param startAmount 活动开始时的金额
+     * @param targetAmount 活动或调整希望达到的金额
+     * @param currentAmount 砍价单当前价格，单位为元
+     * @param requiredHelpers 砍价达标所需的有效助力人数
+     * @param helpCount 砍价单已接受的有效助力次数
+     * @param helpExpiresAt 砍价单停止接受助力的时间
+     * @param purchaseExpiresAt 活动参与者允许完成下单的截止时间
+     * @param skuStatus SKU 当前的销售状态
+     * @param productStatus 商品当前的上架或停售状态
+     * @param shopEnabled 关联店铺当前是否启用
+     */
     record BargainRow(Long id, Long activityId, Long activitySkuId, Long skuId, Long participationId,
                       Long orderId, String status, BigDecimal startAmount, BigDecimal targetAmount,
                       BigDecimal currentAmount, int requiredHelpers, int helpCount,
@@ -26,12 +46,15 @@ public interface MarketingBargainQueryMapper {
             " JOIN skus k ON k.id=s.sku_id JOIN products product ON product.id=k.product_id" +
             " JOIN shops sh ON sh.id=product.shop_id";
 
+    /** 按 ID 查询砍价单及关联活动与商品。 */
     @Select("SELECT " + COLUMNS + JOINS + " WHERE b.id=#{id}")
     BargainRow find(long id);
 
+    /** 按 ID 和用户读取本人发起的砍价单。 */
     @Select("SELECT " + COLUMNS + JOINS + " WHERE b.id=#{id} AND b.user_id=#{user}")
     BargainRow findMine(@Param("id") long id, @Param("user") long user);
 
+    /** 按用户、状态和 ID 游标查询本人发起的砍价单。 */
     @Select("""
             <script>SELECT
             """ + COLUMNS + JOINS + """

@@ -21,6 +21,7 @@ import java.util.List;
 @RestController
 @RequiredArgsConstructor
 public class ShipmentController {
+    /** 处理商家发货、包裹查询和买家确认收货。 */
     private final ShipmentService shipmentService;
 
     /** 商家为指定店铺订单提交发货信息；服务层检查商家权限和订单状态。 */

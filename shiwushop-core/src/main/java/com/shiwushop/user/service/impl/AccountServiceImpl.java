@@ -19,11 +19,17 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class AccountServiceImpl implements AccountService {
+    /** 持久化登录账号状态、密码哈希和会话鉴权版本。 */
     private final UserAccountMapper userAccountMapper;
+    /** 保存手机号密文和用于查找已绑定账号的摘要。 */
     private final PhoneBindingMapper phoneBindings;
+    /** 加密和解密业务私密字段。 */
     private final PrivacyCipher privacy;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accountAccess;
+    /** 读取和更新账号状态、角色与会话鉴权版本的 Redis 缓存。 */
     private final AccountAuthCache authCache;
+    /** 以 BCrypt 保存密码哈希并校验提交的密码。 */
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
 
     /** 当前账号必须仍是启用状态，才返回基本资料与角色。 */

@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class MediaAssetAccess {
+    /** 保存上传媒体的归属、用途、可用状态和文件存储键。 */
     private final MediaAssetMapper mediaAssetMapper;
 
     /** 锁定本人媒体，区分不存在和状态未就绪。 */

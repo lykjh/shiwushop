@@ -39,15 +39,22 @@ public class PublicProductCache {
             "if redis.call('GET', KEYS[2]) ~= ARGV[1] then return 0 end; " +
                     "redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3]); return 1",
             Long.class);
+    /** 查询公开商品的服务。缓存未命中需要回源时，或请求不符合缓存条件时，由它读取商品数据。 */
     private final PublicProductService products;
+    /** 读写 Redis 首页缓存，获取和释放回源锁，并执行校验锁归属的回填脚本。 */
     private final StringRedisTemplate redis;
+    /** 把首页商品列表序列化为 Redis 中的 JSON，并将命中的 JSON 还原为列表对象。 */
     private final ObjectMapper json;
+    /** 本应用实例的兜底回源许可。Redis 故障或等待回填超时后，同一时刻只允许一个兜底请求查库。 */
     private final Semaphore fallbackSlot = new Semaphore(1);
 
+    /** 首页缓存回填后的有效期，单位为秒，默认 5 秒。 */
     @Value("${shop.public-cache.ttl-seconds:5}")
     private long ttlSeconds;
+    /** Redis 回源锁的租约时长，单位为秒，默认 30 秒。到期后其他请求可以重新获取锁。 */
     @Value("${shop.public-cache.lock-seconds:30}")
     private long lockSeconds;
+    /** 等待缓存回填和等待本地兜底许可的时间，单位为毫秒，默认每段各 1000 毫秒。 */
     @Value("${shop.public-cache.wait-millis:1000}")
     private long waitMillis;
 
@@ -76,11 +83,7 @@ public class PublicProductCache {
         }
         if (acquired) {
             try {
-                try {
-                    cached = readHome();
-                } catch (DataAccessException | JacksonException e) {
-                    log.warn("公开商品缓存读取失败：{}", e.getClass().getSimpleName());
-                }
+                cached = readHomeOrMiss();
                 if (cached != null)
                     return cached;
                 PublicProductPageVO result = products.publicList(query);
@@ -122,32 +125,34 @@ public class PublicProductCache {
      * 未在等待期限内取得许可时再查一次缓存，仍未命中则返回 503。
      */
     private PublicProductPageVO fallback(PublicProductQuery query) {
+        boolean acquired;
         try {
-            if (!fallbackSlot.tryAcquire(waitMillis, TimeUnit.MILLISECONDS)) {
-                try {
-                    PublicProductPageVO cached = readHome();
-                    if (cached != null)
-                        return cached;
-                } catch (DataAccessException | JacksonException e) {
-                    log.warn("公开商品缓存读取失败：{}", e.getClass().getSimpleName());
-                }
-                throw new BusinessException(503, "商品列表暂不可用");
-            }
-            try {
-                PublicProductPageVO cached;
-                try {
-                    cached = readHome();
-                } catch (DataAccessException | JacksonException e) {
-                    log.warn("公开商品缓存读取失败：{}", e.getClass().getSimpleName());
-                    cached = null;
-                }
-                return cached != null ? cached : products.publicList(query);
-            } finally {
-                fallbackSlot.release();
-            }
+            acquired = fallbackSlot.tryAcquire(waitMillis, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new BusinessException(503, "商品列表暂不可用", e);
+        }
+
+        try {
+            PublicProductPageVO cached = readHomeOrMiss();
+            if (cached != null)
+                return cached;
+            if (!acquired)
+                throw new BusinessException(503, "商品列表暂不可用");
+            return products.publicList(query);
+        } finally {
+            if (acquired)
+                fallbackSlot.release();
+        }
+    }
+
+    /** 已进入回源流程时，缓存读取故障按未命中处理，查库仍受调用方的锁或许可保护。 */
+    private PublicProductPageVO readHomeOrMiss() {
+        try {
+            return readHome();
+        } catch (DataAccessException | JacksonException e) {
+            log.warn("公开商品缓存读取失败：{}", e.getClass().getSimpleName());
+            return null;
         }
     }
 

@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @RequestMapping("/marketing/point-products")
 public class MarketingPointProductController {
+    /** 提供买家当前可用积分兑换的商品列表。 */
     private final MarketingPointProductService products;
 
     @GetMapping

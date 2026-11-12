@@ -7,6 +7,12 @@ import java.math.BigDecimal;
 
 import tools.jackson.databind.annotation.JsonDeserialize;
 
+/**
+ * @param thresholdAmount 可使用本项权益所需达到的金额门槛，单位为元
+ * @param reductionAmount 满足门槛后扣减的金额
+ * @param giftSkuId 赠品 SKU ID
+ * @param giftQuantity 活动赠品的件数
+ */
 public record TierDraft(
     /** 享受该优惠所需的门槛金额，单位元。 */
     @NotNull @DecimalMin(value = "0", inclusive = false) @Digits(integer = 16, fraction = 2) BigDecimal thresholdAmount,

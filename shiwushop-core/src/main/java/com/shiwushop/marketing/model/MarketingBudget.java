@@ -3,6 +3,18 @@ package com.shiwushop.marketing.model;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
+/**
+ * @param id 活动预算 ID
+ * @param activityId 营销活动 ID
+ * @param party 费用或预算的承担方
+ * @param shopId 店铺 ID
+ * @param budgetAmount 活动承担方的预算金额，单位为元
+ * @param heldAmount 当前已预占的预算金额，单位为元
+ * @param spentAmount 预算已实际支出的金额，单位为元
+ * @param platformShareBp 平台承担比例，单位为基点，10000 基点为 100%
+ * @param agreedAt 商家确认协议的时间
+ * @param version 记录当前的并发控制版本
+ */
 public record MarketingBudget(
     /** 营销预算 ID。 */
     Long id,

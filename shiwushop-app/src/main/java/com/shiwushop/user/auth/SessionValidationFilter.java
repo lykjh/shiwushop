@@ -27,7 +27,9 @@ import java.io.IOException;
 @Order(Ordered.LOWEST_PRECEDENCE - 10)
 @RequiredArgsConstructor
 public class SessionValidationFilter extends OncePerRequestFilter {
+    /** 读取和更新账号状态、角色与会话鉴权版本的 Redis 缓存。 */
     private final AccountAuthCache authCache;
+    /** 将业务对象与 JSON 相互转换。 */
     private final ObjectMapper objectMapper;
 
     /** 每个携带登录 Session 的请求都校验账号状态和鉴权版本；异常时保留 Session。 */

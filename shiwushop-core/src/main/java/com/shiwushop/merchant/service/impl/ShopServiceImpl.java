@@ -56,12 +56,19 @@ public class ShopServiceImpl implements ShopService {
         return shopMapper.selectBatchIds(shopIds);
     }
 
+    /** 读写店铺资料、资质状态及公开店铺列表。 */
     private final ShopMapper shopMapper;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accountAccess;
+    /** 商家归属检查。 */
     private final MerchantShopAccess merchantShopAccess;
+    /** 校验媒体的所有者、用途和可引用状态。 */
     private final MediaAssetAccess mediaAssetAccess;
+    /** 店铺列表需要分类可见性。 */
     private final ShopCategoryAccess categoryService;
+    /** 保存物流与搜索的待投递事件、认领租约和处理进度。 */
     private final OutboxEventMapper outboxEventMapper;
+    /** 保存店员的商品、库存与履约操作授权。 */
     private final ShopStaffGrantMapper staffGrants;
 
     /** 到期后的请求会实时拒绝；定期落停业状态并刷新搜索索引。 */

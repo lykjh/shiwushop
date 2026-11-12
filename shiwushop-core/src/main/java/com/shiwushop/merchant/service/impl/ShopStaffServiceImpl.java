@@ -22,8 +22,11 @@ import java.util.Set;
 public class ShopStaffServiceImpl implements ShopStaffService {
     /** 店主可授予员工的权限范围：商品目录、库存和履约。 */
     private static final Set<String> ALLOWED = Set.of("CATALOG", "INVENTORY", "FULFILLMENT");
+    /** 读写店铺资料、资质状态及公开店铺列表。 */
     private final ShopMapper shops;
+    /** 保存店员的商品、库存与履约操作授权。 */
     private final ShopStaffGrantMapper grants;
+    /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accounts;
 
     /** 店主先锁店再更新授权，撤权和员工业务写入形成确定先后。 */

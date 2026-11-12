@@ -17,6 +17,7 @@ import java.util.List;
 @RequestMapping("/addresses")
 @RequiredArgsConstructor
 public class AddressController {
+    /** 管理买家本人的加密收货地址和默认地址，并向结算提供地址资料。 */
     private final AddressService addressService;
 
     /** 接收地址表单，使用当前会话的用户 ID 创建地址并返回保存后的内容。 */

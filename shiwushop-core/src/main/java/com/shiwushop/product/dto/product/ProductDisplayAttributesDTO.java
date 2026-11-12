@@ -9,10 +9,18 @@ import jakarta.validation.constraints.Size;
 
 import java.util.List;
 
+/**
+ * @param items 当前返回的明细列表
+ */
 public record ProductDisplayAttributesDTO(
     /** 当前对象的明细列表。 */
     @NotNull @Size(max = 20) List<@Valid Item> items
 ) {
+    /**
+     * @param key 当前记录的键或幂等标识
+     * @param value 当前项目的具体取值
+     * @param position 在当前列表或展示区域中的排序位置
+     */
     public record Item(
         /** 展示属性名称。 */
         @NotBlank @Size(max = 40) String key,

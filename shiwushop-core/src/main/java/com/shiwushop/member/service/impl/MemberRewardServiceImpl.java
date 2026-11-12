@@ -22,11 +22,17 @@ import java.util.Objects;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
 public class MemberRewardServiceImpl implements MemberRewardService {
+    /** 持久化会员账户、等级历史、成长账本、积分批次和奖励任务。 */
     private final MemberMapper mapper;
+    /** 提供会员功能开关和奖励开始时间。 */
     private final MemberSettings settings;
+    /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
+    /** 查询和初始化会员账户，提供等级、成长值与积分明细。 */
     private final MemberAccountService accounts;
+    /** 入账、退款和过期共用一处账本写入。 */
     private final MemberPointLedger points;
+    /** 登记成长值变化并按余额调整会员等级。 */
     private final MemberGrowthLedger growth;
 
     @Override

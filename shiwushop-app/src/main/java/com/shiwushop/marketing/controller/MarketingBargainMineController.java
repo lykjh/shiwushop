@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @RequestMapping("/users/me/marketing/bargains")
 public class MarketingBargainMineController {
+    /** 查询砍价单的公开信息及本人参与记录。 */
     private final MarketingBargainQueryService bargains;
 
     @GetMapping
