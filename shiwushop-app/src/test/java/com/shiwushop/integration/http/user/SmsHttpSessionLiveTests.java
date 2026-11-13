@@ -35,6 +35,8 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
@@ -112,9 +114,12 @@ class SmsHttpSessionLiveTests {
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, login.statusCode());
             assertEquals(userId.longValue(), json.readTree(login.body()).path("data").path("id").asLong());
-            String cookieValue = HttpCookie.parse(login.headers().firstValue("Set-Cookie").orElseThrow()).stream()
-                    .filter(cookie -> "MALLSESSION".equals(cookie.getName()))
+            String cookieValue = login.headers().allValues("Set-Cookie").stream()
+                    .flatMap(header -> HttpCookie.parse(header).stream())
+                    .filter(cookie -> "MALLFLOW".equals(cookie.getName()))
                     .map(HttpCookie::getValue).findFirst().orElseThrow();
+            assertTrue(cookies.getCookieStore().getCookies().stream()
+                    .anyMatch(cookie -> "MALLAUTH".equals(cookie.getName()) && cookie.isHttpOnly()));
             String sessionId = new String(Base64.getDecoder().decode(cookieValue), StandardCharsets.UTF_8);
             assertEquals(userId, jdbc.queryForObject("SELECT user_id FROM user_private WHERE phone_lookup_hash=?",
                     Long.class, lookup.digest(phone)));
@@ -123,7 +128,7 @@ class SmsHttpSessionLiveTests {
             assertEquals(409, client.send(post(uri("/users/sms/entry/verify"),
                             "{\"phone\":\"" + phone + "\",\"code\":\"" + code.get() + "\"}", token),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
-            assertEquals(userId, sessions.findById(sessionId).getAttribute("userId"));
+            assertNull(sessions.findById(sessionId).getAttribute("userId"));
         } finally {
             jdbc.update("DELETE FROM user_private WHERE user_id=?", userId);
             jdbc.update("DELETE FROM user_accounts WHERE user_id=?", userId);

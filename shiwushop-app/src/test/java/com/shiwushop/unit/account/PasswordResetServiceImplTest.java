@@ -41,7 +41,7 @@ class PasswordResetServiceImplTest {
     void prepare() {
         // 发送边界在真实 HTTP 集成测试中覆盖，此类只测试核验与重设。
         service = new PasswordResetServiceImpl(phones, bindings, accounts, challenges, null,
-                loginLimiter, limiter, cache, clock);
+                loginLimiter, limiter, cache, clock, mock(JwtLogin.class));
         request = new MockHttpServletRequest();
         account = new UserAccount();
         account.setUserId(71L);

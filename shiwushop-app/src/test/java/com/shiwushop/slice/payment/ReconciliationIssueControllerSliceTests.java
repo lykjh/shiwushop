@@ -14,6 +14,7 @@ import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static com.shiwushop.support.MockLogin.withMockLogin;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -40,7 +41,7 @@ class ReconciliationIssueControllerSliceTests {
         MockHttpSession session = new MockHttpSession();
         session.setAttribute("userId", 7L);
         when(auth.requireAdmin(any())).thenReturn(7L);
-        mvc.perform(post("/admin/payment-reconciliation/issues/10/claim").session(session).with(csrf()))
+        mvc.perform(post("/admin/payment-reconciliation/issues/10/claim").with(withMockLogin(session)).with(csrf()))
                 .andExpect(status().isOk());
     }
 

@@ -79,7 +79,7 @@ class PasswordResetSystemIT {
             String csrf = json.readTree(owner.get("/users/csrf").body()).path("data").asString();
             String cookie = Base64.getEncoder().encodeToString(owner.sessionId().getBytes(StandardCharsets.UTF_8));
             var reset = raw.send(HttpRequest.newBuilder(URI.create(peer + "/users/password/reset"))
-                            .header("Cookie", "MALLSESSION=" + cookie).header("X-CSRF-TOKEN", csrf)
+                            .header("Cookie", "MALLFLOW=" + cookie).header("X-CSRF-TOKEN", csrf)
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(
                                     json.writeValueAsString(Map.of("resetTicket", ticket, "newPassword", "Shop456!")))).build(),

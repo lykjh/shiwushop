@@ -40,9 +40,10 @@ class UserAuthRiskTests {
         TestRegistration.register(users, proofs, new RegisterDTO(username, "Shop123!", null));
         MockHttpSession session = new MockHttpSession();
 
-        login(session, username, "Shop123!", null, "198.51.100.10")
-                .andExpect(status().isOk());
-        mockMvc.perform(get("/users/me").session(session)
+        var jwt = login(session, username, "Shop123!", null, "198.51.100.10")
+                .andExpect(status().isOk()).andReturn().getResponse()
+                .getCookie(com.shiwushop.user.auth.JwtLogin.COOKIE);
+        mockMvc.perform(get("/users/me").cookie(jwt)
                         .with(request -> {
                             request.setRemoteAddr("198.51.100.11");
                             return request;

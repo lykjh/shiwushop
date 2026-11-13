@@ -3,6 +3,7 @@ package com.shiwushop.slice.user;
 import com.shiwushop.common.BusinessException;
 import com.shiwushop.common.GlobalExceptionHandler;
 import com.shiwushop.support.ControllerSliceSecurity;
+import com.shiwushop.user.auth.JwtLogin;
 import com.shiwushop.user.controller.user.PasswordResetController;
 import com.shiwushop.user.service.PasswordResetService;
 import com.shiwushop.user.vo.user.PasswordResetVerifyVO;
@@ -36,6 +37,8 @@ class PasswordResetControllerTests {
     MockMvc mvc;
     @MockitoBean
     PasswordResetService service;
+    @MockitoBean
+    JwtLogin jwt;
     final ObjectMapper json = new ObjectMapper();
     final String ticket = "t".repeat(43);
 
@@ -53,15 +56,12 @@ class PasswordResetControllerTests {
                 .andExpect(jsonPath("$.data.expiresInSeconds").value(300))
                 .andExpect(jsonPath("$.data.id").doesNotExist());
         var session = new MockHttpSession();
-        session.setAttribute("userId", 71L);
-        session.setAttribute("authVersion", 2);
         mvc.perform(post("/users/password/reset").session(session).with(csrf()).contentType("application/json")
                         .content(json.writeValueAsString(Map.of("resetTicket", ticket, "newPassword", "Shop456!"))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
         verify(service).reset(eq(ticket), eq("Shop456!"), any());
+        verify(jwt).clearCookie(any());
         org.junit.jupiter.api.Assertions.assertFalse(session.isInvalid());
-        org.junit.jupiter.api.Assertions.assertNull(session.getAttribute("userId"));
-        org.junit.jupiter.api.Assertions.assertNull(session.getAttribute("authVersion"));
     }
 
     @ParameterizedTest
@@ -97,6 +97,7 @@ class PasswordResetControllerTests {
         mvc.perform(post("/users/password/reset").session(session).with(csrf()).contentType("application/json")
                         .content(json.writeValueAsString(Map.of("resetTicket", ticket, "newPassword", "Shop456!"))))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value(401));
+        verifyNoInteractions(jwt);
         org.junit.jupiter.api.Assertions.assertFalse(session.isInvalid());
     }
 

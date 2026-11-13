@@ -1,9 +1,9 @@
 package com.shiwushop.user.service.impl;
 
 import com.shiwushop.user.auth.LoginRateLimiter;
-import com.shiwushop.user.auth.AccountAuthCache;
+import com.shiwushop.common.auth.SessionUser;
+import com.shiwushop.user.auth.JwtLogin;
 import com.shiwushop.user.service.AccountAccess;
-import com.shiwushop.user.entity.status.AccountStatus;
 import com.shiwushop.user.entity.user.UserAccount;
 import com.shiwushop.common.logging.BusinessEventLog;
 import com.shiwushop.user.auth.PhoneLookup;
@@ -15,15 +15,14 @@ import com.shiwushop.user.vo.user.LoginVO;
 import com.shiwushop.user.vo.user.SmsEntryVerifyVO;
 import com.shiwushop.common.BusinessException;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.session.FindByIndexNameSessionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import java.util.UUID;
 
 /** 手机号首次使用和已绑定登录的统一入口。 */
 @Service
@@ -45,8 +44,7 @@ public class SmsEntryServiceImpl implements SmsEntryService {
     private final SmsCodeDelivery delivery;
     /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accountAccess;
-    /** 读取和更新账号状态、角色与会话鉴权版本的 Redis 缓存。 */
-    private final AccountAuthCache authCache;
+    private final JwtLogin jwt;
     /** 为已验证的未绑定手机号创建并绑定新账号。 */
     private final PhoneAccountCreator creator;
     /** 为自动创建的账号生成候选用户名。 */
@@ -65,7 +63,7 @@ public class SmsEntryServiceImpl implements SmsEntryService {
 
     /** 验证码仅消费一次；已有账号登录，首次使用则签发与当前 Session 绑定的票据。 */
     @Override
-    public SmsEntryVerifyVO verify(String phone, String code, HttpServletRequest request) {
+    public SmsEntryVerifyVO verify(String phone, String code, HttpServletRequest request, HttpServletResponse response) {
         requireAnonymous(request);
         loginLimiter.check(request.getRemoteAddr());
         String digest = phones.digest(phone);
@@ -75,7 +73,7 @@ public class SmsEntryServiceImpl implements SmsEntryService {
         }
         Long userId = bindings.findUserId(digest);
         if (userId != null)
-            return SmsEntryVerifyVO.loggedIn(completeLogin(userId, request));
+            return SmsEntryVerifyVO.loggedIn(completeLogin(userId, request, response));
         HttpSession session = request.getSession(true);
         String ticket = tickets.issue(digest, session.getId());
         log.info("sms purpose=entry outcome=password_required");
@@ -84,9 +82,10 @@ public class SmsEntryServiceImpl implements SmsEntryService {
 
     /** 票据消费后逐次尝试随机账号，唯一索引负责并发冲突的最终裁决。 */
     @Override
-    public LoginVO register(String phone, String ticket, String password, HttpServletRequest request) {
+    public LoginVO register(String phone, String ticket, String password, HttpServletRequest request,
+                            HttpServletResponse response) {
         HttpSession session = request.getSession(false);
-        if (session == null || session.getAttribute("userId") != null)
+        if (session == null || SessionUser.currentId(request) != null)
             throw new BusinessException(401, "注册凭证无效或已过期");
         String digest = phones.digest(phone);
         tickets.consume(ticket, digest, session.getId());
@@ -94,7 +93,7 @@ public class SmsEntryServiceImpl implements SmsEntryService {
         for (int attempt = 0; attempt < 3; attempt++) {
             try {
                 LoginVO created = creator.create(usernames.next(), hash, phone, digest);
-                return completeLogin(created.getId(), request);
+                return completeLogin(created.getId(), request, response);
             } catch (DuplicateKeyException e) {
                 if (bindings.findUserId(digest) != null)
                     throw new BusinessException(409, "手机号已绑定其他账号", e);
@@ -105,26 +104,17 @@ public class SmsEntryServiceImpl implements SmsEntryService {
         throw new IllegalStateException("unreachable");
     }
 
-    /** 写登录态前核对数据库与缓存版本，避免账号变更期间建立立即失效的会话。 */
-    private LoginVO completeLogin(Long userId, HttpServletRequest request) {
+    private LoginVO completeLogin(Long userId, HttpServletRequest request, HttpServletResponse response) {
         UserAccount account = accountAccess.requireActive(userId);
-        AccountAuthCache.State state = authCache.current(userId);
-        if (state == null || state.status() != AccountStatus.ACTIVE
-                || state.version() != account.getAuthVersion())
-            throw new BusinessException(503, "账号校验暂不可用");
-        HttpSession session = request.getSession(true);
+        request.getSession(true);
         request.changeSessionId();
-        session.setAttribute("userId", userId);
-        session.setAttribute("authVersion", account.getAuthVersion());
-        session.setAttribute(FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME, userId.toString());
-        session.setAttribute("sessionRef", UUID.randomUUID().toString());
+        jwt.start(userId, account.getAuthVersion(), request, response);
         BusinessEventLog.committed("user", "sms_login", "user", userId);
         return new LoginVO(userId, account.getUsername());
     }
 
     private void requireAnonymous(HttpServletRequest request) {
-        HttpSession session = request.getSession(false);
-        if (session != null && session.getAttribute("userId") != null)
+        if (SessionUser.currentId(request) != null)
             throw new BusinessException(409, "当前已登录，请使用手机号绑定功能");
     }
 }

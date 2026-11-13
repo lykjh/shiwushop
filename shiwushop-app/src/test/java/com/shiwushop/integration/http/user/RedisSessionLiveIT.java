@@ -1,6 +1,7 @@
 package com.shiwushop.integration.http.user;
 
 import com.shiwushop.support.TestRegistration;
+import com.shiwushop.support.HttpAccountClient;
 
 import com.shiwushop.user.dto.user.RegisterDTO;
 import com.shiwushop.user.service.RegisterService;
@@ -18,12 +19,11 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.net.CookieManager;
 import java.net.CookiePolicy;
-import java.net.HttpCookie;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -60,42 +60,25 @@ class RedisSessionLiveIT {
     }
 
     @Test
-    void loginCookieUsesRedisSessionAndLogoutRemovesIt() throws Exception {
+    void logoutRejectsOriginalJwtAndKeepsAnonymousRedisSession() throws Exception {
         String username = "redis_live_" + UUID.randomUUID().toString().replace("-", "");
         TestRegistration.register(users, registrationProofs, new RegisterDTO(username, "Shop123!", null));
         Long userId = jdbc.queryForObject("SELECT user_id FROM user_accounts WHERE username=?", Long.class, username);
-        CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
-        try (HttpClient client = HttpClient.newBuilder().cookieHandler(cookies).build()) {
-            URI csrfUri = URI.create("http://127.0.0.1:" + port + "/users/csrf");
-            HttpResponse<String> csrfResponse = client.send(HttpRequest.newBuilder(csrfUri).GET().build(),
-                    HttpResponse.BodyHandlers.ofString());
-            assertEquals(200, csrfResponse.statusCode());
-            String token = json.readTree(csrfResponse.body()).path("data").asString();
-            URI loginUri = URI.create("http://127.0.0.1:" + port + "/users/login");
-            HttpResponse<String> login = client.send(HttpRequest.newBuilder(loginUri)
-                    .header("Content-Type", "application/json")
-                    .header("X-CSRF-TOKEN", token)
-                    .POST(HttpRequest.BodyPublishers.ofString(
-                            "{\"username\":\"" + username + "\",\"password\":\"Shop123!\"}"))
-                    .build(), HttpResponse.BodyHandlers.ofString());
-            assertEquals(200, login.statusCode());
-            String cookieValue = HttpCookie.parse(login.headers().firstValue("Set-Cookie").orElseThrow()).stream()
-                    .filter(cookie -> "MALLSESSION".equals(cookie.getName()))
-                    .map(HttpCookie::getValue).findFirst().orElseThrow();
-            String sessionId = new String(java.util.Base64.getDecoder().decode(cookieValue), StandardCharsets.UTF_8);
+        try (var client = new HttpAccountClient("http://127.0.0.1:" + port)) {
+            client.csrf();
+            assertEquals(200, client.post("/users/login", Map.of("username", username, "password", "Shop123!"))
+                    .statusCode());
+            String token = client.authToken();
+            assertNotNull(token);
+            String sessionId = client.sessionId();
             Session stored = repository.findById(sessionId);
             assertNotNull(stored);
-            assertEquals(userId, stored.getAttribute("userId"));
-            HttpResponse<String> me = client.send(HttpRequest.newBuilder(
-                            URI.create("http://127.0.0.1:" + port + "/users/me")).GET().build(),
-                    HttpResponse.BodyHandlers.ofString());
-            assertEquals(200, me.statusCode());
-            HttpResponse<String> logout = client.send(HttpRequest.newBuilder(
-                                    URI.create("http://127.0.0.1:" + port + "/users/logout"))
-                            .header("X-CSRF-TOKEN", token).POST(HttpRequest.BodyPublishers.noBody()).build(),
-                    HttpResponse.BodyHandlers.ofString());
-            assertEquals(200, logout.statusCode());
-            assertNull(repository.findById(sessionId));
+            assertNull(stored.getAttribute("userId"));
+            assertEquals(200, client.get("/users/me").statusCode());
+            client.csrf();
+            assertEquals(200, client.post("/users/logout", Map.of()).statusCode());
+            assertNotNull(repository.findById(sessionId));
+            assertEquals(401, client.replayAuthToken("/users/me", token).statusCode());
         } finally {
             jdbc.update("DELETE FROM user_accounts WHERE user_id=?", userId);
             jdbc.update("DELETE FROM users WHERE id=?", userId);
@@ -131,12 +114,12 @@ class RedisSessionLiveIT {
 
     private static <S extends Session> void verifyRepository(SessionRepository<S> repository) {
         S session = repository.createSession();
-        session.setAttribute("userId", 42L);
+        session.setAttribute("anonymousFlowFixture", "ticket");
         repository.save(session);
         try {
             Session loaded = repository.findById(session.getId());
             assertNotNull(loaded);
-            assertEquals(Long.valueOf(42L), loaded.getAttribute("userId"));
+            assertEquals("ticket", loaded.getAttribute("anonymousFlowFixture"));
         } finally {
             repository.deleteById(session.getId());
         }

@@ -22,7 +22,7 @@ spring:
   session:
     data:
       redis:
-        namespace: shiwushop:session
+        namespace: shiwushop:anonymous-session
         repository-type: indexed
   lifecycle:
     timeout-per-shutdown-phase: 30s
@@ -43,6 +43,12 @@ logging:
       total-size-cap: 1GB
 
 shop:
+  auth:
+    jwt:
+      secret: ${SHOP_AUTH_JWT_SECRET:}
+      lifetime: ${SHOP_AUTH_JWT_LIFETIME:8h}
+      cookie-path: ${SHOP_AUTH_JWT_COOKIE_PATH:/api}
+      cookie-secure: ${SHOP_AUTH_JWT_COOKIE_SECURE:true}
   account:
     deletion-request-enabled: false
   marketing:
@@ -173,7 +179,7 @@ server:
       persistent: false
       tracking-modes: cookie
       cookie:
-        name: MALLSESSION
+        name: MALLFLOW
         path: /
         http-only: true
         same-site: lax

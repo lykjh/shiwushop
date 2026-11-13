@@ -15,6 +15,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
+import com.shiwushop.user.auth.JwtLogin;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -162,8 +163,10 @@ class SmsEntryFlowTests {
         assertThat(bindings.findUserId(lookup.digest(phone))).isEqualTo(userId);
         assertThat(new BCryptPasswordEncoder().matches("Shop123!", jdbc.queryForObject(
                 "SELECT password_hash FROM user_accounts WHERE user_id=?", String.class, userId))).isTrue();
-        assertThat(session.getAttribute("userId")).isEqualTo(userId);
-        mvc.perform(get("/users/me").session(session))
+        assertThat(session.getAttribute("userId")).isNull();
+        var loginCookie = registered.getResponse().getCookie(JwtLogin.COOKIE);
+        assertThat(loginCookie).isNotNull();
+        mvc.perform(get("/users/me").cookie(loginCookie))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.phoneMasked")
                         .value(phone.substring(0, 3) + "****" + phone.substring(7)));
         assertThatThrownBy(() -> tickets.consume(ticket, lookup.digest(phone), originalSessionId))
@@ -183,17 +186,20 @@ class SmsEntryFlowTests {
         MockHttpSession second = new MockHttpSession();
         send(phone, second);
         String anonymousSessionId = second.getId();
-        mvc.perform(post("/users/sms/entry/verify").session(second).with(csrf())
+        var loggedIn = mvc.perform(post("/users/sms/entry/verify").session(second).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(codeBody(phone, sentCodes.get(phone))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.state").value("LOGGED_IN"))
-                .andExpect(jsonPath("$.data.id").value(userId));
-        assertThat(second.getAttribute("userId")).isEqualTo(userId);
+                .andExpect(jsonPath("$.data.id").value(userId)).andReturn();
+        assertThat(second.getAttribute("userId")).isNull();
         assertThat(second.getId()).isNotEqualTo(anonymousSessionId);
-        assertThat(second.getAttribute("authVersion")).isEqualTo(jdbc.queryForObject(
-                "SELECT auth_version FROM user_accounts WHERE user_id=?", Integer.class, userId));
+        assertThat(second.getAttribute("authVersion")).isNull();
+        var loginCookie = loggedIn.getResponse().getCookie(JwtLogin.COOKIE);
+        assertThat(loginCookie).isNotNull();
+        mvc.perform(get("/users/me").cookie(loginCookie)).andExpect(status().isOk());
 
         jdbc.update("UPDATE user_accounts SET status='DISABLED' WHERE user_id=?", userId);
         redis.delete("shiwushop:auth:state:" + userId);
+        mvc.perform(get("/users/me").cookie(loginCookie)).andExpect(status().isUnauthorized());
         clearCooldown(phone);
         MockHttpSession third = new MockHttpSession();
         send(phone, third);

@@ -96,10 +96,13 @@ class AccountManagementHttpTest {
             login(current, user);
             login(other, user);
             login(stranger, admin);
+            String otherJwt = other.authToken();
+            assertNotNull(otherJwt);
             var listed = json.readTree(current.get("/users/sessions").body()).path("data");
             assertEquals(2, listed.size());
             assertFalse(listed.toString().contains(current.sessionId()));
             assertFalse(listed.toString().contains(other.sessionId()));
+            assertFalse(listed.toString().contains(otherJwt));
             String otherRef = null;
             for (var row : listed) {
                 if (!row.path("current").asBoolean()) otherRef = row.path("sessionRef").asString();
@@ -116,9 +119,18 @@ class AccountManagementHttpTest {
             assertEquals(200, current.post("/users/sessions/" + otherRef + "/revoke",
                     Map.of("currentPassword", user.password())).statusCode());
             assertEquals(401, other.get("/users/me").statusCode());
+            assertEquals(401, other.replayAuthToken("/users/me", otherJwt).statusCode());
             assertEquals(200, current.get("/users/me").statusCode());
             assertEquals(404, current.post("/users/sessions/" + otherRef + "/revoke",
                     Map.of("currentPassword", user.password())).statusCode());
+            login(other, user);
+            String replacement = other.authToken();
+            assertNotNull(replacement);
+            assertEquals(200, current.post("/users/sessions/revoke-others",
+                    Map.of("currentPassword", user.password())).statusCode());
+            assertEquals(401, other.replayAuthToken("/users/me", replacement).statusCode());
+            assertEquals(200, current.get("/users/me").statusCode());
+            assertEquals(200, stranger.get("/users/me").statusCode());
         }
     }
 

@@ -1,5 +1,6 @@
 package com.shiwushop.support;
 
+import com.shiwushop.user.auth.JwtLogin;
 import tools.jackson.databind.ObjectMapper;
 
 import java.net.*;
@@ -36,8 +37,21 @@ public final class HttpAccountClient implements AutoCloseable {
 
     public String sessionId() {
         String value = cookies.getCookieStore().getCookies().stream()
-                .filter(c -> c.getName().equals("MALLSESSION")).findFirst().orElseThrow().getValue();
+                .filter(c -> c.getName().equals("MALLFLOW")).findFirst().orElseThrow().getValue();
         return new String(Base64.getDecoder().decode(value), StandardCharsets.UTF_8);
+    }
+
+    public String authToken() {
+        return cookies.getCookieStore().getCookies().stream()
+                .filter(c -> c.getName().equals(JwtLogin.COOKIE)).findFirst().map(HttpCookie::getValue).orElse(null);
+    }
+
+    public HttpResponse<String> replayAuthToken(String path, String token) throws Exception {
+        try (var replay = HttpClient.newHttpClient()) {
+            return replay.send(HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(15))
+                    .header("Cookie", JwtLogin.COOKIE + "=" + token).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+        }
     }
 
     public HttpResponse<String> post(String path, Map<String, Object> body) throws Exception {

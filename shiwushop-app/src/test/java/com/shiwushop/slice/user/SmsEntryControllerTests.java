@@ -39,10 +39,10 @@ class SmsEntryControllerTests {
     @Test
     void threeRoutesForwardValidatedFieldsAndKeepTheirResponseShapes() throws Exception {
         when(service.verify(org.mockito.ArgumentMatchers.eq("13800000000"),
-                org.mockito.ArgumentMatchers.eq("123456"), any()))
+                org.mockito.ArgumentMatchers.eq("123456"), any(), any()))
                 .thenReturn(SmsEntryVerifyVO.setPassword("ticket"));
         when(service.register(org.mockito.ArgumentMatchers.eq("13800000000"),
-                org.mockito.ArgumentMatchers.eq("ticket"), org.mockito.ArgumentMatchers.eq("Shop123!"), any()))
+                org.mockito.ArgumentMatchers.eq("ticket"), org.mockito.ArgumentMatchers.eq("Shop123!"), any(), any()))
                 .thenReturn(new LoginVO(7L, "swaccount"));
 
         mvc.perform(post("/users/sms/entry/send").with(csrf()).contentType(MediaType.APPLICATION_JSON)

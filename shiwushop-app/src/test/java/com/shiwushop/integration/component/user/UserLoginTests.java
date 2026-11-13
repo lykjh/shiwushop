@@ -7,6 +7,7 @@ import com.shiwushop.support.TestRegistration;
 import com.shiwushop.common.captcha.CaptchaProofStore;
 import com.shiwushop.user.dto.user.RegisterDTO;
 import com.shiwushop.user.service.RegisterService;
+import com.shiwushop.user.auth.JwtLogin;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -19,8 +20,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -39,7 +41,7 @@ class UserLoginTests {
     private CaptchaProofStore proofs;
 
     @Test
-    void activeAccountLogsInWithNewSchemaAndCreatesSession() throws Exception {
+    void activeAccountReceivesJwtAndAnonymousSessionHasNoIdentity() throws Exception {
         String username = newUsername();
         TestRegistration.register(userService, proofs, new RegisterDTO(username, "Shop123!", null));
 
@@ -51,7 +53,11 @@ class UserLoginTests {
         assertNotNull(session);
         Long userId = jdbcTemplate.queryForObject(
                 "SELECT user_id FROM user_accounts WHERE username = ?", Long.class, username);
-        assertEquals(userId, session.getAttribute("userId"));
+        assertNull(session.getAttribute("userId"));
+        var jwt = result.getResponse().getCookie(JwtLogin.COOKIE);
+        assertNotNull(jwt);
+        mockMvc.perform(get("/users/me").cookie(jwt)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(userId));
     }
 
     @Test

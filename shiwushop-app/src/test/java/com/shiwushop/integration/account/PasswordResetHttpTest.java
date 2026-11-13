@@ -202,7 +202,7 @@ class PasswordResetHttpTest {
             String messages = captured.list.stream().map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
                     .collect(java.util.stream.Collectors.joining("\n"));
             assertTrue(messages.contains("action=password_reset"));
-            for (String secret : List.of(phone, code.get(), ticket, "Shop456!", "MALLSESSION="))
+            for (String secret : List.of(phone, code.get(), ticket, "Shop456!", "MALLFLOW=", "MALLAUTH="))
                 assertFalse(messages.contains(secret));
         } finally {
             logger.detachAppender(captured);
@@ -324,7 +324,7 @@ class PasswordResetHttpTest {
                 results.add(pool.submit(() -> {
                     start.await(5, TimeUnit.SECONDS);
                     return raw.send(HttpRequest.newBuilder(URI.create(base + "/users/password/reset"))
-                                    .header("Cookie", "MALLSESSION=" + cookie).header("X-CSRF-TOKEN", csrf)
+                                    .header("Cookie", "MALLFLOW=" + cookie).header("X-CSRF-TOKEN", csrf)
                                     .header("Content-Type", "application/json")
                                     .POST(HttpRequest.BodyPublishers.ofString(
                                             json.writeValueAsString(Map.of("resetTicket", ticket, "newPassword", password))))

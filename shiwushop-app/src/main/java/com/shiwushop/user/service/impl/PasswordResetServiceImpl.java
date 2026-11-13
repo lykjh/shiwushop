@@ -2,8 +2,10 @@ package com.shiwushop.user.service.impl;
 
 import com.shiwushop.common.BusinessException;
 import com.shiwushop.common.auth.RateLimiter;
+import com.shiwushop.common.auth.SessionUser;
 import com.shiwushop.common.logging.BusinessEventLog;
 import com.shiwushop.user.auth.AccountAuthCache;
+import com.shiwushop.user.auth.JwtLogin;
 import com.shiwushop.user.auth.LoginRateLimiter;
 import com.shiwushop.user.auth.PhoneLookup;
 import com.shiwushop.user.auth.SmsChallengeStore;
@@ -52,6 +54,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     private final AccountAuthCache authCache;
     /** 提供业务逻辑使用的当前时间。 */
     private final Clock clock;
+    private final JwtLogin jwt;
     /** 生成密码重置流程使用的随机票据。 */
     private final SecureRandom random = new SecureRandom();
     /** 以 BCrypt 保存密码哈希并校验提交的密码。 */
@@ -123,6 +126,10 @@ public class PasswordResetServiceImpl implements PasswordResetService {
                 new AccountAuthCache.State(AccountStatus.ACTIVE, grant.authVersion() + 1));
         if (accounts.changePassword(grant.userId(), grant.authVersion(), hash) != 1)
             throw new BusinessException(409, "账号已变更，请重新验证");
+        // 找回另一个账号时，当前登录身份也随成功重设而退出。
+        Long current = SessionUser.currentId(request);
+        if (current != null && !grant.userId().equals(current))
+            jwt.revokeCurrent(request);
         BusinessEventLog.committed("user", "password_reset", "user", grant.userId());
     }
 }
