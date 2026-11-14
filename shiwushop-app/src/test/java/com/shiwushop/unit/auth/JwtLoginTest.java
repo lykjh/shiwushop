@@ -44,6 +44,10 @@ class JwtLoginTest {
         assertEquals("/api", cookie.getPath());
         assertEquals("Lax", cookie.getAttribute("SameSite"));
         assertEquals("no-store", response.getHeader("Cache-Control"));
+        var authHeaders = response.getHeaders("Set-Cookie");
+        assertEquals(2, authHeaders.size());
+        assertTrue(authHeaders.stream().anyMatch(header -> header.startsWith("MALLAUTH=" + cookie.getValue() + ";")
+                && header.contains("Path=/assistant;") && header.contains("HttpOnly")));
 
         var request = new MockHttpServletRequest();
         request.setCookies(cookie);
@@ -53,6 +57,15 @@ class JwtLoginTest {
         jwt.revokeCurrent(request);
         verify(sessions).logout(id.getValue());
         assertNull(jwt.authenticate(request));
+
+        var logout = new MockHttpServletResponse();
+        jwt.clearCookie(logout);
+        var expired = logout.getHeaders("Set-Cookie");
+        assertEquals(2, expired.size());
+        for (String path : new String[]{"/api", "/assistant"}) {
+            assertTrue(expired.stream().anyMatch(header -> header.startsWith("MALLAUTH=;")
+                    && header.contains("Path=" + path + ";") && header.contains("Max-Age=0")));
+        }
     }
 
     @Test

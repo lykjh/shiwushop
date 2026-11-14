@@ -29,6 +29,7 @@ import java.util.UUID;
 @Component
 public class JwtLogin {
     public static final String COOKIE = "MALLAUTH";
+    private static final String ASSISTANT_COOKIE_PATH = "/assistant";
     private static final String ISSUER = "shiwushop";
     private static final String AUDIENCE = "shiwushop-web";
 
@@ -134,8 +135,13 @@ public class JwtLogin {
     }
 
     private void writeCookie(HttpServletResponse response, String value, Duration maxAge) {
-        response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(COOKIE, value)
-                .httpOnly(true).secure(secure).sameSite("Lax").path(cookiePath).maxAge(maxAge).build().toString());
+        var cookie = ResponseCookie.from(COOKIE, value)
+                .httpOnly(true).secure(secure).sameSite("Lax").maxAge(maxAge);
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.path(cookiePath).build().toString());
+        // /api and /assistant are sibling paths. Both cookies refer to the same revocable login.
+        if (!"/".equals(cookiePath) && !ASSISTANT_COOKIE_PATH.equals(cookiePath)) {
+            response.addHeader(HttpHeaders.SET_COOKIE, cookie.path(ASSISTANT_COOKIE_PATH).build().toString());
+        }
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
     }
 }
