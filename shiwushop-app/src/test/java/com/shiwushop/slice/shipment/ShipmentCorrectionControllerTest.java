@@ -38,7 +38,7 @@ class ShipmentCorrectionControllerTest {
     @Test
     void rejectsInvalidRequestAndMissingCsrfBeforeService() throws Exception {
         String path = "/merchant/shops/1/orders/2/shipment/corrections";
-        mvc.perform(post(path).with(loginAs(3L)).with(csrf()).contentType("application/json")
+        mvc.perform(post(path).with(loginAs(3L)).with(csrf().asHeader()).contentType("application/json")
                         .content("{\"originalVersion\":-1,\"carrierName\":\"\",\"trackingNo\":\"x\",\"reason\":\"x\"}"))
                 .andExpect(status().isBadRequest());
         mvc.perform(post(path).with(loginAs(3L)).contentType("application/json")

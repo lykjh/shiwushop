@@ -1,6 +1,7 @@
 package com.shiwushop.user.service.impl;
 
 import com.shiwushop.user.auth.LoginRateLimiter;
+import com.shiwushop.common.auth.BrowserFlow;
 import com.shiwushop.common.auth.SessionUser;
 import com.shiwushop.user.auth.JwtLogin;
 import com.shiwushop.user.service.AccountAccess;
@@ -16,7 +17,6 @@ import com.shiwushop.user.vo.user.SmsEntryVerifyVO;
 import com.shiwushop.common.BusinessException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -51,6 +51,7 @@ public class SmsEntryServiceImpl implements SmsEntryService {
     private final RandomUsername usernames;
     /** 检查登录入口是否还有可用请求令牌。 */
     private final LoginRateLimiter loginLimiter;
+    private final BrowserFlow browserFlow;
     /** 以 BCrypt 保存密码哈希并校验提交的密码。 */
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder();
 
@@ -61,11 +62,12 @@ public class SmsEntryServiceImpl implements SmsEntryService {
         delivery.send(phone, ENTRY, request.getRemoteAddr(), true);
     }
 
-    /** 验证码仅消费一次；已有账号登录，首次使用则签发与当前 Session 绑定的票据。 */
+    /** 验证码仅消费一次；已有账号登录，首次使用则签发与当前浏览器绑定的票据。 */
     @Override
     public SmsEntryVerifyVO verify(String phone, String code, HttpServletRequest request, HttpServletResponse response) {
         requireAnonymous(request);
         loginLimiter.check(request.getRemoteAddr());
+        String browserId = BrowserFlow.requireId(request);
         String digest = phones.digest(phone);
         if (!challenges.consume(digest, ENTRY, phones.codeMac(ENTRY, digest, code))) {
             log.info("sms purpose=entry outcome=invalid_code");
@@ -74,8 +76,7 @@ public class SmsEntryServiceImpl implements SmsEntryService {
         Long userId = bindings.findUserId(digest);
         if (userId != null)
             return SmsEntryVerifyVO.loggedIn(completeLogin(userId, request, response));
-        HttpSession session = request.getSession(true);
-        String ticket = tickets.issue(digest, session.getId());
+        String ticket = tickets.issue(digest, browserId);
         log.info("sms purpose=entry outcome=password_required");
         return SmsEntryVerifyVO.setPassword(ticket);
     }
@@ -84,11 +85,11 @@ public class SmsEntryServiceImpl implements SmsEntryService {
     @Override
     public LoginVO register(String phone, String ticket, String password, HttpServletRequest request,
                             HttpServletResponse response) {
-        HttpSession session = request.getSession(false);
-        if (session == null || SessionUser.currentId(request) != null)
+        String browserId = BrowserFlow.currentId(request);
+        if (browserId == null || SessionUser.currentId(request) != null)
             throw new BusinessException(401, "注册凭证无效或已过期");
         String digest = phones.digest(phone);
-        tickets.consume(ticket, digest, session.getId());
+        tickets.consume(ticket, digest, browserId);
         String hash = passwords.encode(password);
         for (int attempt = 0; attempt < 3; attempt++) {
             try {
@@ -106,9 +107,8 @@ public class SmsEntryServiceImpl implements SmsEntryService {
 
     private LoginVO completeLogin(Long userId, HttpServletRequest request, HttpServletResponse response) {
         UserAccount account = accountAccess.requireActive(userId);
-        request.getSession(true);
-        request.changeSessionId();
         jwt.start(userId, account.getAuthVersion(), request, response);
+        browserFlow.rotate(response);
         BusinessEventLog.committed("user", "sms_login", "user", userId);
         return new LoginVO(userId, account.getUsername());
     }

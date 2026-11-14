@@ -49,7 +49,7 @@ class AdminMemberControllerTest {
             String body = kind.equals("growth") ? "{\"deltaAmount\":1,\"reason\":\"修正\",\"evidenceRef\":\"E1\"}"
                     : "{\"deltaPointUnits\":-1,\"reason\":\"修正\",\"evidenceRef\":\"E1\"}";
             mvc.perform(post("/admin/members/7/" + kind + "-adjustments").with(loginAs(42L))
-                            .with(csrf()).header("Idempotency-Key", key).contentType("application/json").content(body))
+                            .with(csrf().asHeader()).header("Idempotency-Key", key).contentType("application/json").content(body))
                     .andExpect(status().isOk());
         }
         verify(administration).adjustGrowth(eq(42L), eq(7L), eq(key), any());
@@ -63,7 +63,7 @@ class AdminMemberControllerTest {
             String body = kind.equals("growth") ? "{\"deltaAmount\":1,\"reason\":\"修正\",\"evidenceRef\":\"E1\"}"
                     : "{\"deltaPointUnits\":-1,\"reason\":\"修正\",\"evidenceRef\":\"E1\"}";
             mvc.perform(post("/admin/members/7/" + kind + "-adjustments").with(loginAs(42L))
-                            .with(csrf()).header("Idempotency-Key", key).contentType("application/json").content(body))
+                            .with(csrf().asHeader()).header("Idempotency-Key", key).contentType("application/json").content(body))
                     .andExpect(status().isBadRequest());
         }
         verifyNoInteractions(administration, accounts);

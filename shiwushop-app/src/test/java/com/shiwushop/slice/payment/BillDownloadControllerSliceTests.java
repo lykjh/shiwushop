@@ -38,7 +38,7 @@ class BillDownloadControllerSliceTests {
         var session = new MockHttpSession();
         session.setAttribute("userId", 7L);
         when(auth.requireAdmin(any())).thenReturn(7L);
-        mvc.perform(post("/admin/payment-bills").with(withMockLogin(session)).with(csrf())
+        mvc.perform(post("/admin/payment-bills").with(withMockLogin(session)).with(csrf().asHeader())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"billDate\":\"2026-10-01\"}"))
                 .andExpect(status().isOk());
     }

@@ -11,11 +11,11 @@ import com.shiwushop.user.mapper.user.UserAccountMapper;
 import com.shiwushop.user.service.LoginService;
 import com.shiwushop.user.vo.user.LoginVO;
 import com.shiwushop.common.BusinessException;
+import com.shiwushop.common.auth.BrowserFlow;
 import com.shiwushop.common.captcha.CaptchaService;
 import com.shiwushop.common.logging.BusinessEventLog;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -35,17 +35,18 @@ public class LoginServiceImpl implements LoginService {
     private final AuthRiskLimiter authRiskLimiter;
     /** 提供滑块图像、轨迹验证和一次性凭证消费。 */
     private final CaptchaService captchaService;
+    private final BrowserFlow browserFlow;
     /** 以 BCrypt 保存密码哈希并校验提交的密码。 */
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
 
     /**
-     * 检查登录入口额度与风险，达到挑战条件时验证当前 Session 的滑块凭证。
-     * 账号或密码错误才记为失败；成功后清除失败状态、轮换匿名 Session ID 并签发 JWT。
+     * 检查登录入口额度与风险，必要时验证当前浏览器的滑块凭证。
+     * 账号或密码错误才记为失败；成功后清除失败状态、签发 JWT 并轮换浏览器标识。
      */
     @Override
     public LoginVO login(LoginDTO dto, HttpServletRequest request, HttpServletResponse response) {
-        loginRateLimiter.check(request.getRemoteAddr());/**有问题*/
-        HttpSession session = request.getSession(true);
+        loginRateLimiter.check(request.getRemoteAddr());
+        String browserId = BrowserFlow.requireId(request);
         boolean captchaRequired = authRiskLimiter.loginRequiresCaptcha(dto.getUsername(), request);
         String proof = dto.getCaptchaProof();
         if (proof == null || proof.isBlank()) {
@@ -53,8 +54,7 @@ public class LoginServiceImpl implements LoginService {
                 throw new BusinessException(403, "请先完成滑块验证",
                         Map.of("state", "CAPTCHA_REQUIRED"), null);
         } else {
-            // 提交的凭证必须属于当前 Session，且只能使用一次。
-            captchaService.consumeLoginProof(proof, session.getId());
+            captchaService.consumeLoginProof(proof, browserId);
         }
         UserAccount account;
         try {
@@ -64,10 +64,9 @@ public class LoginServiceImpl implements LoginService {
                 authRiskLimiter.recordLoginFailure(dto.getUsername(), request);
             throw e;
         }
-        // 换 Session ID 前清除旧 Session 对应的失败计数。
         authRiskLimiter.recordLoginSuccess(dto.getUsername(), request);
-        request.changeSessionId();
         jwt.start(account.getUserId(), account.getAuthVersion(), request, response);
+        browserFlow.rotate(response);
         BusinessEventLog.committed("user", "login", "user", account.getUserId());
         return new LoginVO(account.getUserId(), account.getUsername());
     }

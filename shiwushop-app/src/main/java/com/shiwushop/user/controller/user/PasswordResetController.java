@@ -1,6 +1,7 @@
 package com.shiwushop.user.controller.user;
 
 import com.shiwushop.common.Result;
+import com.shiwushop.common.auth.BrowserFlow;
 import com.shiwushop.user.auth.JwtLogin;
 import com.shiwushop.user.dto.user.PasswordResetDTO;
 import com.shiwushop.user.dto.user.SmsCodeDTO;
@@ -21,6 +22,7 @@ public class PasswordResetController {
     /** 已验证手机号的密码找回。 */
     private final PasswordResetService service;
     private final JwtLogin jwt;
+    private final BrowserFlow browserFlow;
 
     /** 校验手机号格式后发送找回码，不通过发送结果公开手机号是否已绑定。 */
     @PostMapping("/send")
@@ -41,6 +43,7 @@ public class PasswordResetController {
                               HttpServletResponse response) {
         service.reset(body.resetTicket(), body.newPassword(), request);
         jwt.clearCookie(response);
+        browserFlow.rotate(response);
         return Result.success();
     }
 }

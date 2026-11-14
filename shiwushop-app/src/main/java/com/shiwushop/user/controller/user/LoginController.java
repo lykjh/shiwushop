@@ -8,6 +8,7 @@ import com.shiwushop.user.service.LoginService;
 import com.shiwushop.user.vo.user.LoginVO;
 import com.shiwushop.user.vo.user.UserInfoVO;
 import com.shiwushop.common.Result;
+import com.shiwushop.common.auth.BrowserFlow;
 import com.shiwushop.common.auth.SessionUser;
 import com.shiwushop.common.logging.BusinessEventLog;
 import jakarta.servlet.http.HttpServletRequest;
@@ -31,6 +32,7 @@ public class LoginController {
     /** 当前账号的资料与密码维护。 */
     private final AccountService accountService;
     private final JwtLogin jwt;
+    private final BrowserFlow browserFlow;
 
     /** 返回 Spring Security 为当前请求建立的 CSRF 令牌。 */
     @GetMapping("/csrf")
@@ -51,6 +53,7 @@ public class LoginController {
     public Result<Void> logout(HttpServletRequest request, HttpServletResponse response) {
         jwt.revokeCurrent(request);
         jwt.clearCookie(response);
+        browserFlow.rotate(response);
         Long userId = SessionUser.currentId(request);
         if (userId != null)
             BusinessEventLog.committed("user", "logout", "user", userId);
@@ -63,6 +66,7 @@ public class LoginController {
                                        HttpServletRequest request, HttpServletResponse response) {
         accountService.changePassword(SessionUser.requireId(request), body.oldPassword(), body.newPassword());
         jwt.clearCookie(response);
+        browserFlow.rotate(response);
         return Result.success();
     }
 

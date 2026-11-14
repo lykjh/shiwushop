@@ -80,7 +80,7 @@ class MediaSecurityTests {
         ImageIO.write(image, "png", source);
         byte[] input = source.toByteArray();
         String response = mvc.perform(multipart("/media").file(new MockMultipartFile(
-                        "file", "misleading.jpg", "text/plain", input)).cookie(owner).with(csrf()))
+                        "file", "misleading.jpg", "text/plain", input)).cookie(owner).with(csrf().asHeader()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.id").isNumber())
                 .andReturn().getResponse().getContentAsString();
@@ -134,10 +134,10 @@ class MediaSecurityTests {
         Cookie owner = account();
         int before = jdbc.queryForObject("SELECT COUNT(*) FROM media_assets", Integer.class);
         mvc.perform(multipart("/media").file(new MockMultipartFile("file", "fake.png", "image/png",
-                        "<script>alert(1)</script>".getBytes())).cookie(owner).with(csrf()))
+                        "<script>alert(1)</script>".getBytes())).cookie(owner).with(csrf().asHeader()))
                 .andExpect(status().isBadRequest());
         mvc.perform(multipart("/media").file(new MockMultipartFile("file", "large.png", "image/png",
-                        new byte[10 * 1024 * 1024 + 1])).cookie(owner).with(csrf()))
+                        new byte[10 * 1024 * 1024 + 1])).cookie(owner).with(csrf().asHeader()))
                 .andExpect(status().isPayloadTooLarge());
         ByteArrayOutputStream small = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB), "png", small);
@@ -147,7 +147,7 @@ class MediaSecurityTests {
         crc.update(pixelBomb, 12, 17);
         ByteBuffer.wrap(pixelBomb, 29, 4).putInt((int) crc.getValue());
         mvc.perform(multipart("/media").file(new MockMultipartFile("file", "bomb.png", "image/png",
-                        pixelBomb)).cookie(owner).with(csrf()))
+                        pixelBomb)).cookie(owner).with(csrf().asHeader()))
                 .andExpect(status().isPayloadTooLarge());
         assertEquals(before, jdbc.queryForObject("SELECT COUNT(*) FROM media_assets", Integer.class));
     }
@@ -165,7 +165,7 @@ class MediaSecurityTests {
         try {
             ReflectionTestUtils.setField(mediaService, "storageRoot", blocker.resolve("images").toString());
             mvc.perform(multipart("/media").file(new MockMultipartFile("file", "test.png", "image/png",
-                            image.toByteArray())).cookie(owner).with(csrf()))
+                            image.toByteArray())).cookie(owner).with(csrf().asHeader()))
                     .andExpect(status().isServiceUnavailable())
                     .andExpect(jsonPath("$.message").value("图片暂时无法保存"));
             assertEquals(before, jdbc.queryForObject("SELECT COUNT(*) FROM media_assets", Integer.class));
@@ -203,7 +203,7 @@ class MediaSecurityTests {
         String name = "media_" + UUID.randomUUID().toString().replace("-", "");
         TestRegistration.register(users, proofs, new RegisterDTO(name, "Shop123!", null));
         userIds.add(jdbc.queryForObject("SELECT user_id FROM user_accounts WHERE username=?", Long.class, name));
-        return mvc.perform(LoginTestRequest.login(proofs, name, "Shop123!").with(csrf()))
+        return mvc.perform(LoginTestRequest.login(proofs, name, "Shop123!").with(csrf().asHeader()))
                 .andExpect(status().isOk()).andReturn().getResponse().getCookie(JwtLogin.COOKIE);
     }
 

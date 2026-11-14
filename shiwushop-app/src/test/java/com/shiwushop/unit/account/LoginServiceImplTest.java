@@ -7,7 +7,9 @@ import com.shiwushop.user.entity.user.UserAccount;
 import com.shiwushop.user.mapper.user.UserAccountMapper;
 import com.shiwushop.user.service.impl.LoginServiceImpl;
 import com.shiwushop.common.BusinessException;
+import com.shiwushop.common.auth.BrowserFlow;
 import com.shiwushop.common.captcha.CaptchaService;
+import com.shiwushop.support.MockBrowserFlow;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -25,7 +27,8 @@ class LoginServiceImplTest {
     final LoginRateLimiter ingress = mock(LoginRateLimiter.class);
     final AuthRiskLimiter risk = mock(AuthRiskLimiter.class);
     final CaptchaService captcha = mock(CaptchaService.class);
-    final LoginServiceImpl service = new LoginServiceImpl(accounts, jwt, ingress, risk, captcha);
+    final BrowserFlow browserFlow = mock(BrowserFlow.class);
+    final LoginServiceImpl service = new LoginServiceImpl(accounts, jwt, ingress, risk, captcha, browserFlow);
     final MockHttpServletRequest request = new MockHttpServletRequest();
     final MockHttpServletResponse response = new MockHttpServletResponse();
     UserAccount account;
@@ -42,17 +45,17 @@ class LoginServiceImplTest {
         account.setPasswordHash(new BCryptPasswordEncoder().encode("Shop123!"));
         when(accounts.selectOne(any())).thenReturn(account);
         request.setRemoteAddr("198.51.100.15");
+        MockBrowserFlow.bind(request);
         dto = new LoginDTO("buyer_zhang", "Shop123!", null);
     }
 
     @Test
-    void successRotatesAnonymousSessionAndIssuesJwtForVerifiedAccountVersion() {
-        String before = request.getSession(true).getId();
+    void successIssuesJwtThenRotatesAnonymousBrowserIdWithoutCreatingSession() {
         assertEquals(42L, service.login(dto, request, response).getId());
-        assertNotEquals(before, request.getSession().getId());
-        assertNull(request.getSession().getAttribute("userId"));
-        assertNull(request.getSession().getAttribute("authVersion"));
-        verify(jwt).start(42L, 3, request, response);
+        assertNull(request.getSession(false));
+        var ordered = inOrder(jwt, browserFlow);
+        ordered.verify(jwt).start(42L, 3, request, response);
+        ordered.verify(browserFlow).rotate(response);
         verify(risk).recordLoginSuccess("buyer_zhang", request);
         verify(risk, never()).recordLoginFailure(anyString(), any());
     }
@@ -88,7 +91,7 @@ class LoginServiceImplTest {
         assertEquals(403, assertThrows(BusinessException.class, () -> service.login(dto, request, response)).getCode());
         verifyNoInteractions(accounts);
         verifyNoInteractions(jwt);
-        assertNull(request.getSession().getAttribute("userId"));
+        assertNull(request.getSession(false));
     }
 
     @Test
@@ -98,7 +101,7 @@ class LoginServiceImplTest {
         assertEquals(400, assertThrows(BusinessException.class, () -> service.login(dto, request, response)).getCode());
         verifyNoInteractions(accounts);
         verifyNoInteractions(jwt);
-        assertNull(request.getSession().getAttribute("userId"));
+        assertNull(request.getSession(false));
     }
 
     @Test
@@ -107,15 +110,16 @@ class LoginServiceImplTest {
         assertEquals(503, assertThrows(BusinessException.class, () -> service.login(dto, request, response)).getCode());
         verifyNoInteractions(accounts);
         verifyNoInteractions(jwt);
-        assertNull(request.getSession().getAttribute("userId"));
+        assertNull(request.getSession(false));
     }
 
     private void assertFailure() {
         var error = assertThrows(BusinessException.class, () -> service.login(dto, request, response));
         assertEquals(401, error.getCode());
         assertEquals("账号或密码错误", error.getMessage());
-        assertNull(request.getSession().getAttribute("userId"));
+        assertNull(request.getSession(false));
         verifyNoInteractions(jwt);
+        verifyNoInteractions(browserFlow);
         verify(risk).recordLoginFailure("buyer_zhang", request);
         verify(risk, never()).recordLoginSuccess(anyString(), any());
     }

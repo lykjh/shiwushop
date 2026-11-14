@@ -100,7 +100,7 @@ class AdminProductStatusTests {
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request(
             Long id, String nextStatus) {
         return put("/admin/products/{id}/status", id)
-                .with(csrf())
+                .with(csrf().asHeader())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"" + nextStatus + "\"}");
     }

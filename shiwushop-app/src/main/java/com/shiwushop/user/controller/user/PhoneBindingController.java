@@ -5,6 +5,7 @@ import com.shiwushop.user.dto.user.SmsPhoneDTO;
 import com.shiwushop.user.service.PhoneBindingService;
 import com.shiwushop.user.auth.JwtLogin;
 import com.shiwushop.common.Result;
+import com.shiwushop.common.auth.BrowserFlow;
 import com.shiwushop.common.auth.SessionUser;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -23,6 +24,7 @@ public class PhoneBindingController {
     /** 处理已登录用户的手机号绑定和会话鉴权版本更新。 */
     private final PhoneBindingService binding;
     private final JwtLogin jwt;
+    private final BrowserFlow browserFlow;
 
     /** 发送验证码前确认当前账号有效，验证码不出现在响应里。 */
     @PostMapping("/send")
@@ -37,6 +39,7 @@ public class PhoneBindingController {
                                 HttpServletResponse response) {
         binding.bind(SessionUser.requireId(request), body.currentPassword(), body.phone(), body.code());
         jwt.clearCookie(response);
+        browserFlow.rotate(response);
         return Result.success();
     }
 }

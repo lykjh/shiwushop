@@ -86,7 +86,6 @@
                         <shiwushop.project-root>${maven.multiModuleProjectDirectory}</shiwushop.project-root>
                         <!-- test disables the local 7001-7006 cluster document in application.yml. -->
                         <spring.profiles.active>test,verifyCode</spring.profiles.active>
-                        <spring.autoconfigure.exclude>org.springframework.boot.session.data.redis.autoconfigure.SessionDataRedisAutoConfiguration</spring.autoconfigure.exclude>
                         <!-- 固定密钥只供隔离测试使用。 -->
                         <shop.auth.jwt.secret>c2hpd3VzaG9wLWlzb2xhdGVkLXRlc3Qta2V5LW9ubHkh</shop.auth.jwt.secret>
                         <shop.auth.jwt.cookie-path>/</shop.auth.jwt.cookie-path>

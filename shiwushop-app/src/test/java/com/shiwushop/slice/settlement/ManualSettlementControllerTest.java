@@ -33,10 +33,10 @@ class ManualSettlementControllerTest {
                 + "\"orders\":[{\"orderId\":11,\"ownershipEvidence\":\"signed claim\"}]}";
         mvc.perform(post("/admin/manual-settlements").with(loginAs(1L))
                         .contentType("application/json").content(body)).andExpect(status().isForbidden());
-        mvc.perform(post("/admin/manual-settlements").with(csrf())
+        mvc.perform(post("/admin/manual-settlements").with(csrf().asHeader())
                         .contentType("application/json").content(body)).andExpect(status().isUnauthorized());
         verifyNoInteractions(service);
-        mvc.perform(post("/admin/manual-settlements").with(loginAs(1L)).with(csrf())
+        mvc.perform(post("/admin/manual-settlements").with(loginAs(1L)).with(csrf().asHeader())
                         .contentType("application/json").content(body)).andExpect(status().isOk());
         verify(service).create(org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.any());
     }
@@ -45,11 +45,11 @@ class ManualSettlementControllerTest {
     void rejectsMissingPayeeEvidenceAndImpreciseMoney() throws Exception {
         String create = "{\"requestKey\":\"a\",\"shopId\":7,\"payeeUserId\":9,"
                 + "\"orders\":[{\"orderId\":11,\"ownershipEvidence\":\" \"}]}";
-        mvc.perform(post("/admin/manual-settlements").with(loginAs(1L)).with(csrf())
+        mvc.perform(post("/admin/manual-settlements").with(loginAs(1L)).with(csrf().asHeader())
                         .contentType("application/json").content(create)).andExpect(status().isBadRequest());
         String payment = "{\"requestKey\":\"p\",\"actualAmount\":1.001,"
                 + "\"paidAt\":\"2026-11-07T00:00:00\",\"method\":\"bank\",\"payeeUserId\":9}";
-        mvc.perform(post("/admin/manual-settlements/1/payment").with(loginAs(1L)).with(csrf())
+        mvc.perform(post("/admin/manual-settlements/1/payment").with(loginAs(1L)).with(csrf().asHeader())
                         .contentType("application/json").content(payment)).andExpect(status().isBadRequest());
         verifyNoInteractions(service);
     }

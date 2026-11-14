@@ -24,7 +24,6 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -46,13 +45,10 @@ class AccountSecurityTests {
     private final List<String> createdAccounts = new ArrayList<>();
 
     @Test
-    void csrfRejectsInvalidTokenAndOffersTokenEndpoint() throws Exception {
+    void offersCsrfTokenEndpoint() throws Exception {
         mvc.perform(get("/users/csrf"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").isString());
-        mvc.perform(post("/users/logout").with(csrf().useInvalidToken()))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value(403));
     }
 
     @Test

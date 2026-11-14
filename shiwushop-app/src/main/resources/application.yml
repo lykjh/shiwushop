@@ -19,11 +19,6 @@ spring:
     redis:
       host: ${SPRING_DATA_REDIS_HOST:127.0.0.1}
       port: ${SPRING_DATA_REDIS_PORT:6379}
-  session:
-    data:
-      redis:
-        namespace: shiwushop:anonymous-session
-        repository-type: indexed
   lifecycle:
     timeout-per-shutdown-phase: 30s
 mybatis-plus:
@@ -44,6 +39,9 @@ logging:
 
 shop:
   auth:
+    flow:
+      secret: ${SHOP_AUTH_FLOW_SECRET:${shop.auth.jwt.secret}}
+      cookie-secure: ${SHOP_AUTH_FLOW_COOKIE_SECURE:${shop.auth.jwt.cookie-secure}}
     jwt:
       secret: ${SHOP_AUTH_JWT_SECRET:}
       lifetime: ${SHOP_AUTH_JWT_LIFETIME:8h}
@@ -173,17 +171,6 @@ server:
   shutdown: graceful
   tomcat:
     max-swallow-size: 16MB
-  servlet:
-    session:
-      timeout: 30m
-      persistent: false
-      tracking-modes: cookie
-      cookie:
-        name: MALLFLOW
-        path: /
-        http-only: true
-        same-site: lax
-        secure: ${SHOP_SESSION_COOKIE_SECURE:false}
 management:
   endpoint:
     health:

@@ -39,12 +39,12 @@ class SmsControllerRoutesTests {
     @Test
     void bindingRoutesKeepAccountIdentityAndClearJwtAfterConfirmation() throws Exception {
         MockHttpSession session = new MockHttpSession();
-        mvc.perform(post("/users/phone/bind/send").with(csrf()).session(session).with(loginAs(7L)).remoteAddress("192.0.2.7")
+        mvc.perform(post("/users/phone/bind/send").with(csrf().asHeader()).session(session).with(loginAs(7L)).remoteAddress("192.0.2.7")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"phone\":\"13800000000\"}"))
                 .andExpect(status().isOk());
         verify(binding).sendCode(7L, "13800000000", "192.0.2.7");
 
-        mvc.perform(post("/users/phone/bind/confirm").with(csrf()).session(session).with(loginAs(7L))
+        mvc.perform(post("/users/phone/bind/confirm").with(csrf().asHeader()).session(session).with(loginAs(7L))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"currentPassword\":\"Shop123!\",\"phone\":\"13800000000\",\"code\":\"123456\"}"))
                 .andExpect(status().isOk());

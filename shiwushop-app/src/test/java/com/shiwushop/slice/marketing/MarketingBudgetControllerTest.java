@@ -46,7 +46,7 @@ class MarketingBudgetControllerTest {
         mvc.perform(post("/admin/marketing/budgets/3/adjustments").with(loginAs(1L))
                         .header("Idempotency-Key", "key").contentType("application/json").content(BODY))
                 .andExpect(status().isForbidden());
-        mvc.perform(post("/admin/marketing/budgets/3/adjustments").with(csrf())
+        mvc.perform(post("/admin/marketing/budgets/3/adjustments").with(csrf().asHeader())
                         .header("Idempotency-Key", "key").contentType("application/json").content(BODY))
                 .andExpect(status().isUnauthorized());
         verifyNoInteractions(budgets);
@@ -55,7 +55,7 @@ class MarketingBudgetControllerTest {
     @ParameterizedTest
     @ValueSource(strings = {"", "with space", "键", "a\u007fb"})
     void invalidKeysNeverReachService(String key) throws Exception {
-        mvc.perform(post("/admin/marketing/budgets/3/adjustments").with(loginAs(1L)).with(csrf())
+        mvc.perform(post("/admin/marketing/budgets/3/adjustments").with(loginAs(1L)).with(csrf().asHeader())
                         .header("Idempotency-Key", key).contentType("application/json").content(BODY))
                 .andExpect(status().isBadRequest());
         verifyNoInteractions(budgets);
@@ -72,7 +72,7 @@ class MarketingBudgetControllerTest {
     @Test
     void decimalPrecisionAndEvidenceLengthAreNotSilentlyTruncated() throws Exception {
         for (String body : new String[]{BODY.replace("1.25", "1.251"), BODY.replace("E1", "X".repeat(501))}) {
-            mvc.perform(post("/admin/marketing/budgets/3/adjustments").with(loginAs(1L)).with(csrf())
+            mvc.perform(post("/admin/marketing/budgets/3/adjustments").with(loginAs(1L)).with(csrf().asHeader())
                             .header("Idempotency-Key", "valid:~").contentType("application/json").content(body))
                     .andExpect(status().isBadRequest());
         }
@@ -81,7 +81,7 @@ class MarketingBudgetControllerTest {
 
     @Test
     void merchantAdjustmentPassesValidatedScopeAndVisibleKey() throws Exception {
-        mvc.perform(post("/merchant/shops/7/marketing/budgets/3/adjustments").with(loginAs(1L)).with(csrf())
+        mvc.perform(post("/merchant/shops/7/marketing/budgets/3/adjustments").with(loginAs(1L)).with(csrf().asHeader())
                         .header("Idempotency-Key", "valid:~").contentType("application/json").content(BODY))
                 .andExpect(status().isOk());
         verify(budgets).adjust(eq(1L), eq(7L), eq(3L), eq("valid:~"), any());
