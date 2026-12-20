@@ -1,7 +1,7 @@
 package com.shiwushop.integration.catalog;
 
 import com.shiwushop.support.*;
-import com.shiwushop.payment.service.impl.LocalSimulationGateway;
+import com.shiwushop.trade.service.impl.LocalSimulationGateway;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;

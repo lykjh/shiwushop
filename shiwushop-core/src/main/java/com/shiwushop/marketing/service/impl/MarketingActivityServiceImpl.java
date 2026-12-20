@@ -17,6 +17,7 @@ import com.shiwushop.product.entity.product.Sku;
 import com.shiwushop.member.service.MemberAccountService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
 import tools.jackson.databind.ObjectMapper;
@@ -31,6 +32,7 @@ import java.util.stream.Collectors;
 public class MarketingActivityServiceImpl implements MarketingActivityService, ProductArchiveConstraint {
     /** 管理活动版本、适用商品、优惠规则、预算提案和审核记录的持久化。 */
     private final MarketingActivityMapper mapper;
+    private final MarketingActivityViews views;
     /** 提供活动预算、余额调整和审计的数据库操作。 */
     private final MarketingBudgetMapper budgets;
     /** 公共设施只请求权限判断。 */
@@ -83,10 +85,6 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
         return LocalDateTime.now(businessClock).truncatedTo(ChronoUnit.MILLIS);
     }
 
-    private static OffsetDateTime offset(LocalDateTime value) {
-        return value.atOffset(ZoneOffset.ofHours(8));
-    }
-
     private static void conflict(String reason, String message) {
         throw new BusinessException(409, message, Map.of("reason", reason), null);
     }
@@ -95,54 +93,33 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
         throw new BusinessException(400, message, Map.of("reason", "INVALID_ARGUMENT"), null);
     }
 
-    /**
-     * @param full 本次计算是否覆盖完整的可处理范围
-     * @param budgets 活动各承担方的预算明细
-     */
     private record Content(ActivityAdminVO full, List<MarketingBudget> budgets) {
     }
 
     private Content content(MarketingActivity row) {
+        return content(row, now());
+    }
+
+    private Content content(MarketingActivity row, LocalDateTime now) {
         var scopes = mapper.scopes(row.getId());
-        var catalog = products.cartProducts(
-                scopes.stream().collect(Collectors.toMap(ActivityScope::getSkuId, s -> 1, (a, b) -> a)));
-        var views = scopes.stream().map(s -> new ActivityAdminVO.Scope(s.getId(),
-                catalog.get(s.getSkuId()).product().getShopId(), s.draft())).toList();
+        var catalog = products.skuBindings(scopes.stream().map(ActivityScope::getSkuId).toList());
+        var scopeViews = scopes.stream().map(s -> new ActivityAdminVO.Scope(s.getId(),
+                catalog.get(s.getSkuId()).shopId(), s.draft())).toList();
         var funds = mapper.lockBudgets(row.getId());
         var owners = shops.findByIds(funds.stream().map(MarketingBudget::shopId).filter(Objects::nonNull).toList())
                 .stream().collect(Collectors.toMap(s -> s.getId(), s -> s.getOwnerUserId()));
         boolean agreed = mapper.agreements(row.getId()).stream().allMatch(a -> a.agreedByUserId() != null
                 && a.agreedByUserId().equals(owners.get(a.shopId())));
         var coupon = mapper.coupon(row.getId());
-        return new Content(new ActivityAdminVO(row.getId(), row.getActivityCode(), row.getVersionNo(), row.getStatus(),
-                row.getName(), row.getActivityType(), offset(row.getStartAt()), offset(row.getEndAt()),
-                Arrays.asList(json.readValue(row.getEligibleLevelCodes(), String[].class)), row.getRulesText(), views,
-                mapper.tiers(row.getId()), coupon == null ? null : coupon.draft(),
-                funds.stream()
-                        .map(b -> new BudgetProposal(b.party(), b.shopId(), b.budgetAmount(), b.platformShareBp()))
-                        .toList(),
-                offset(row.getCreatedAt()), row.getReviewedAt() == null ? null : offset(row.getReviewedAt()),
-                row.getReviewReason(), agreed), funds);
+        var proposals = funds.stream()
+                .map(b -> new BudgetProposal(b.party(), b.shopId(), b.budgetAmount(), b.platformShareBp()))
+                .toList();
+        return new Content(views.assemble(row, now, scopeViews, mapper.tiers(row.getId()), coupon, proposals, agreed),
+                funds);
     }
 
     private ActivityAdminVO.Version view(Content content, Long shop) {
-        var full = content.full();
-        String etag = hash.etag(content);
-        if (shop == null)
-            return new ActivityAdminVO.Version(full, etag);
-        var ownScopes = full.scopes().stream().filter(s -> shop.equals(s.shopId())).toList();
-        if (ownScopes.isEmpty())
-            throw new BusinessException(404, "活动不存在");
-        var ownSkuIds = ownScopes.stream().map(s -> s.draft().skuId()).collect(Collectors.toSet());
-        return new ActivityAdminVO.Version(
-                new ActivityAdminVO(full.id(), full.activityCode(), full.versionNo(), full.status(),
-                        full.name(), full.type(), full.startAt(), full.endAt(), full.eligibleLevelCodes(),
-                        full.rulesText(), ownScopes,
-                        full.tiers().stream().filter(t -> t.giftSkuId() == null || ownSkuIds.contains(t.giftSkuId()))
-                                .toList(), full.couponRule(),
-                        full.budgetProposals().stream().filter(b -> shop.equals(b.shopId())).toList(), full.createdAt(),
-                        full.reviewedAt(),
-                        full.reviewReason(), full.agreementsComplete()), etag);
+        return new ActivityAdminVO.Version(MarketingActivityViews.visibleTo(content.full(), shop), hash.etag(content));
     }
 
     /** ETag 覆盖完整活动内容，防止按过时草稿编辑、确认承担或审批。 */
@@ -166,50 +143,43 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
     }
 
     @Override
-    @Transactional
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ActivityAdminVO.Page list(Long actor, Long shop, Long afterId, int size, String type, String status,
                                      String code) {
         authorize(actor, shop);
-        var rows = mapper.list(shop, afterId, type, status, code, size + 1);
+        var now = now();
+        var rows = mapper.list(shop, afterId, type, status, code, size + 1, now);
         boolean more = rows.size() > size;
-        // 与写入锁顺序一致；输出仍按ID倒序，避免两个列表逆序锁住相同活动。
-        var selected = rows.stream().limit(size).sorted(Comparator.comparing(MarketingActivity::getId)).toList();
-        var items = new ArrayList<ActivityAdminVO>();
-        for (var row : selected)
-            items.add(view(content(require(row.getId())), shop).activity());
-        Collections.reverse(items);
+        var items = views.page(more ? rows.subList(0, size) : rows, shop, now);
         return new ActivityAdminVO.Page(items, more, more ? items.getLast().id() : null);
     }
 
-    private Map<Long, Sku> lockResources(Long actor, Long shop, ActivityDraft draft) {
-        var quantities = draft.scopes().stream().collect(Collectors.toMap(ScopeDraft::skuId, s -> 1, (a, b) -> a));
-        var catalog = products.cartProducts(quantities);
+    private void lockResources(Long actor, Long shop, ActivityDraft draft) {
+        var skuIds = draft.scopes().stream().map(ScopeDraft::skuId).distinct().toList();
+        var bindings = products.skuBindings(skuIds);
+        if (bindings.size() != skuIds.size())
+            invalid("活动商品不存在");
         var participating = new TreeSet<Long>();
-        for (long skuId : quantities.keySet()) {
-            var item = catalog.get(skuId);
-            if (item == null || item.sku() == null || item.product() == null)
-                invalid("活动商品不存在");
-            participating.add(item.product().getShopId());
-        }
+        bindings.values().forEach(b -> participating.add(b.shopId()));
         if (shop != null && !participating.equals(Set.of(shop)))
             throw new BusinessException(403, "商家活动只能包含本店商品");
-        for (long shopId : participating) {
-            if (shop != null)
-                access.requireOwnedForUpdate(actor, shopId, "店铺不存在");
-            else
-                shops.lockById(shopId);
-        }
-        var locked = new TreeMap<Long, Sku>();
-        for (long skuId : new TreeSet<>(quantities.keySet()))
-            locked.put(skuId, products.lockSku(skuId));
+        if (shop == null)
+            shops.lockByIds(participating);
+        else
+            access.requireOwnedForUpdate(actor, shop, "店铺不存在");
+        var locked = products.lockSkus(skuIds);
+        if (locked.size() != skuIds.size())
+            invalid("活动商品不存在");
         var proposed = draft.budgetProposals().stream().filter(b -> b.shopId() != null).map(BudgetProposal::shopId)
                 .collect(Collectors.toSet());
         if (!proposed.equals(participating))
             invalid("预算方案必须与参与店铺逐一对应");
         boolean platform = draft.budgetProposals().stream().anyMatch(b -> b.party().equals("PLATFORM"));
-        if (shop != null && (platform || draft.budgetProposals().stream().anyMatch(b -> b.platformShareBp() > 0)))
+        boolean shared = draft.budgetProposals().stream()
+                .anyMatch(b -> b.platformShareBp() != null && b.platformShareBp() > 0);
+        if (shop != null && (platform || shared))
             throw new BusinessException(403, "商家不能授权平台预算");
-        if (!platform && draft.budgetProposals().stream().anyMatch(b -> b.platformShareBp() > 0))
+        if (!platform && shared)
             invalid("平台分摊必须配置平台预算");
         for (var scope : draft.scopes()) {
             var sku = locked.get(scope.skuId());
@@ -218,16 +188,15 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
         }
         if (draft.type().equals("FULL_GIFT") && participating.size() != 1)
             invalid("满赠销售与赠品必须属于同一店铺");
-        if (draft.couponRule() != null && draft.couponRule().grantMode().equals("MEMBERSHIP")) {
-            var rule = draft.couponRule();
-            var level = members.levels().stream().filter(l -> l.code().equals(rule.memberLevelCode())).findFirst()
-                    .orElseThrow();
-            if (level.monthlyCouponCount() != rule.perUserLimit() ||
-                    level.monthlyCouponFaceAmount().compareTo(rule.faceAmount()) != 0
-                    || level.monthlyCouponThresholdAmount().compareTo(rule.thresholdAmount()) != 0)
-                invalid("月券参数不符合等级权益");
-        }
-        return locked;
+        var rule = draft.couponRule();
+        if (rule == null || !rule.grantMode().equals("MEMBERSHIP"))
+            return;
+        var level = members.levels().stream().filter(l -> l.code().equals(rule.memberLevelCode())).findFirst()
+                .orElseThrow();
+        if (level.monthlyCouponCount() != rule.perUserLimit()
+                || level.monthlyCouponFaceAmount().compareTo(rule.faceAmount()) != 0
+                || level.monthlyCouponThresholdAmount().compareTo(rule.thresholdAmount()) != 0)
+            invalid("月券参数不符合等级权益");
     }
 
     private MarketingActivity row(Long actor, Long shop, String key, ActivityDraft draft) {
@@ -255,17 +224,18 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
     }
 
     private void writeRules(Long id, ActivityDraft draft) {
-        var gifts = new HashMap<Long, Long>();
-        for (var scope : draft.scopes()) {
-            var inserted = new ActivityScope.Insert(id, scope);
-            mapper.insertScope(inserted);
-            if (scope.memberPrices() != null)
-                mapper.prices(inserted.getId(), scope.memberPrices());
-            if (scope.scopeRole().equals("GIFT"))
-                gifts.put(scope.skuId(), inserted.getId());
+        var rows = draft.scopes().stream().map(scope -> new ActivityScope.Insert(id, scope)).toList();
+        if (mapper.insertScopes(rows) != rows.size() || rows.stream().anyMatch(r -> r.getId() == null))
+            throw new IllegalStateException("活动商品范围未完整写入");
+        if (draft.type().equals("MEMBER_PRICE"))
+            mapper.insertPrices(rows);
+        if (!draft.tiers().isEmpty()) {
+            var gifts = rows.stream().filter(r -> r.getDraft().scopeRole().equals("GIFT"))
+                    .collect(Collectors.toMap(r -> r.getDraft().skuId(), ActivityScope.Insert::getId));
+            var tiers = draft.tiers().stream()
+                    .map(t -> new MarketingActivityMapper.TierInsert(t, gifts.get(t.giftSkuId()))).toList();
+            mapper.insertTiers(id, tiers);
         }
-        for (var tier : draft.tiers())
-            mapper.insertTier(id, tier, gifts.get(tier.giftSkuId()));
         var coupon = draft.couponRule();
         if (coupon != null)
             mapper.insertCoupon(id, coupon, ActivityDraftRules.time(coupon.claimEndAt()),
@@ -294,8 +264,7 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
             conflict("IDEMPOTENCY_CONFLICT", "原请求键对应不同草稿");
         if (saved.getActivityCode().equals(inserted.getActivityCode())) {
             writeRules(saved.getId(), draft);
-            for (var proposal : draft.budgetProposals())
-                mapper.insertBudget(saved.getId(), proposal);
+            mapper.insertBudgets(saved.getId(), draft.budgetProposals());
             mapper.audit(actor, saved.getId(), "ACTIVITY_CREATED", "创建活动草稿", now());
         }
         return view(content(saved), shop);
@@ -310,7 +279,7 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
         var row = require(id);
         editableBy(row, shop);
         var original = content(row);
-        view(original, shop);
+        MarketingActivityViews.requireVisible(original.full(), shop);
         match(original, etag);
         if (!row.getStatus().equals("DRAFT"))
             conflict("INVALID_STATE", "只能编辑草稿");
@@ -335,19 +304,16 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
             remaining.put(proposal.shopId() == null ? 0L : proposal.shopId(), proposal);
         for (var budget : existing) {
             var proposal = remaining.remove(budget.shopId() == null ? 0L : budget.shopId());
-            boolean hasEntries = mapper.firstEntry(budget.id()) != null;
-            if (proposal == null) {
-                if (hasEntries)
-                    conflict("INVALID_STATE", "已有流水的预算责任方不能从草稿删除");
+            boolean changed = proposal == null || proposal.budgetAmount().compareTo(budget.budgetAmount()) != 0;
+            if (changed && mapper.firstEntry(budget.id()) != null)
+                conflict("INVALID_STATE", proposal == null ? "已有流水的预算责任方不能从草稿删除" : "已有流水的预算额度须通过调整接口修改");
+            if (proposal == null)
                 mapper.deleteBudget(budget.id());
-            } else {
-                if (hasEntries && proposal.budgetAmount().compareTo(budget.budgetAmount()) != 0)
-                    conflict("INVALID_STATE", "已有流水的预算额度须通过调整接口修改");
+            else
                 mapper.editBudget(budget.id(), proposal);
-            }
         }
-        for (var proposal : remaining.values())
-            mapper.insertBudget(id, proposal);
+        if (!remaining.isEmpty())
+            mapper.insertBudgets(id, remaining.values());
     }
 
     @Override
@@ -357,7 +323,7 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
         access.requireOwnedForUpdate(actor, shop, "店铺不存在");
         var row = require(id);
         var content = content(row);
-        view(content, shop);
+        MarketingActivityViews.requireVisible(content.full(), shop);
         var budget = content.budgets().stream().filter(b -> shop.equals(b.shopId())).findFirst().orElseThrow();
         if (!request.platformShareBp().equals(budget.platformShareBp()) ||
                 request.merchantBudgetAmount().compareTo(budget.budgetAmount()) != 0)
@@ -382,7 +348,7 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
         var row = require(id);
         editableBy(row, shop);
         var current = content(row);
-        view(current, shop);
+        MarketingActivityViews.requireVisible(current.full(), shop);
         if (row.getStatus().equals("PENDING_REVIEW") &&
                 sameAudit(id, "ACTIVITY_SUBMITTED_FROM_DRAFT", actor, "提交审批"))
             return view(current, shop);
@@ -407,13 +373,11 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
         String monthlyLevel = mapper.monthlyLevel(id);
         if (monthlyLevel != null)
             members.lockLevel(monthlyLevel);
-        var lockedOwners = new HashMap<Long, Long>();
-        for (long shopId : budgets.list(id, null).stream().map(MarketingBudget::shopId).filter(Objects::nonNull)
-                .sorted().toList())
-            lockedOwners.put(shopId, shops.lockById(shopId).getOwnerUserId());
-        var lockedSkus = new TreeMap<Long, Sku>();
-        for (long skuId : mapper.skuIds(id))
-            lockedSkus.put(skuId, products.lockSku(skuId));
+        var shopIds = budgets.list(id, null).stream().map(MarketingBudget::shopId).filter(Objects::nonNull)
+                .distinct().sorted().toList();
+        var owners = shops.lockByIds(shopIds).stream().collect(Collectors.toMap(s -> s.getId(), s -> s.getOwnerUserId()));
+        var skuIds = mapper.skuIds(id);
+        var lockedSkus = products.lockSkus(skuIds);
         var row = require(id);
         var current = content(row);
         String target = request.decision().equals("APPROVE") ? "APPROVED" : "REJECTED";
@@ -427,36 +391,41 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
         match(current, etag);
         if (!row.getStatus().equals("PENDING_REVIEW"))
             conflict("INVALID_STATE", "活动未处于待审批状态");
-        if (request.decision().equals("APPROVE")) {
-            if (!row.getEndAt().isAfter(now()))
-                conflict("INVALID_STATE", "活动已结束");
-            if (mapper.agreements(id).stream().anyMatch(
-                    a -> a.agreedByUserId() == null || !a.agreedByUserId().equals(lockedOwners.get(a.shopId()))))
-                conflict("AGREEMENT_REQUIRED", "参与协议不完整或店主已变更");
-            var rule = current.full().couponRule();
-            if (rule != null && rule.grantMode().equals("MEMBERSHIP")) {
-                if (!rule.memberLevelCode().equals(monthlyLevel))
-                    conflict("EDIT_CONFLICT", "月券等级配置已变化");
-                if (mapper.overlappingMonthly(id, monthlyLevel, row.getStartAt(),
-                        ActivityDraftRules.time(rule.claimEndAt())) != null)
-                    conflict("ACTIVITY_OVERLAP", "同等级月券领取区间重叠");
-            }
-            for (var scope : current.full().scopes()) {
-                var sku = lockedSkus.get(scope.draft().skuId());
-                if (sku == null)
-                    conflict("EDIT_CONFLICT", "活动商品范围已改变");
-                if (scope.draft().memberPrices() != null &&
-                        sku.getPrice().compareTo(scope.draft().memberPrices().silver()) < 0)
-                    conflict("INVALID_STATE", "普通售价变化后会员价格不合法");
-            }
-            if (Set.of("MEMBER_PRICE", "LIMITED_PRICE", "FLASH", "GROUP", "BARGAIN").contains(row.getActivityType())
-                    && mapper.overlapping(id, row.getActivityType(), row.getStartAt(), row.getEndAt(),
-                    new ArrayList<>(lockedSkus.keySet())) != null)
-                conflict("ACTIVITY_OVERLAP", "同SKU同类价格活动时间重叠");
-        }
+        if (target.equals("APPROVED"))
+            validateApproval(row, current.full(), monthlyLevel, owners, lockedSkus);
         mapper.decision(id, target, actor, request.reason(), now());
         mapper.audit(actor, id, "ACTIVITY_" + target + "_FROM_PENDING_REVIEW", request.reason(), now());
         return view(content(require(id)), null);
+    }
+
+    private void validateApproval(MarketingActivity row, ActivityAdminVO current, String monthlyLevel,
+                                  Map<Long, Long> owners, Map<Long, Sku> lockedSkus) {
+        Long id = row.getId();
+        if (!row.getEndAt().isAfter(now()))
+            conflict("INVALID_STATE", "活动已结束");
+        if (mapper.agreements(id).stream().anyMatch(
+                a -> a.agreedByUserId() == null || !a.agreedByUserId().equals(owners.get(a.shopId()))))
+            conflict("AGREEMENT_REQUIRED", "参与协议不完整或店主已变更");
+        var rule = current.couponRule();
+        if (rule != null && rule.grantMode().equals("MEMBERSHIP")) {
+            if (!rule.memberLevelCode().equals(monthlyLevel))
+                conflict("EDIT_CONFLICT", "月券等级配置已变化");
+            if (mapper.overlappingMonthly(id, monthlyLevel, row.getStartAt(),
+                    ActivityDraftRules.time(rule.claimEndAt())) != null)
+                conflict("ACTIVITY_OVERLAP", "同等级月券领取区间重叠");
+        }
+        for (var scope : current.scopes()) {
+            var sku = lockedSkus.get(scope.draft().skuId());
+            if (sku == null)
+                conflict("EDIT_CONFLICT", "活动商品范围已改变");
+            var prices = scope.draft().memberPrices();
+            if (prices != null && sku.getPrice().compareTo(prices.silver()) < 0)
+                conflict("INVALID_STATE", "普通售价变化后会员价格不合法");
+        }
+        if (Set.of("MEMBER_PRICE", "LIMITED_PRICE", "FLASH", "GROUP", "BARGAIN").contains(row.getActivityType())
+                && mapper.overlapping(id, row.getActivityType(), row.getStartAt(), row.getEndAt(),
+                lockedSkus.keySet().stream().sorted().toList()) != null)
+            conflict("ACTIVITY_OVERLAP", "同SKU同类价格活动时间重叠");
     }
 
     private boolean sameAudit(Long id, String action, Long actor, String reason) {
@@ -470,7 +439,10 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
                                               ActivityReason request) {
         authorize(actor, null);
         var row = require(id);
-        var current = content(row);
+        var now = now();
+        if (MarketingActivityViews.hasEnded(row, now))
+            conflict("INVALID_STATE", "活动已结束");
+        var current = content(row, now);
         String target = switch (command) {
             case "pause" -> "PAUSED";
             case "resume" -> "RUNNING";
@@ -488,13 +460,13 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
         match(current, etag);
         boolean valid = switch (command) {
             case "pause" -> row.getStatus().equals("RUNNING");
-            case "resume" -> row.getStatus().equals("PAUSED") && row.getEndAt().isAfter(now());
+            case "resume" -> row.getStatus().equals("PAUSED");
             default -> Set.of("APPROVED", "RUNNING", "PAUSED").contains(row.getStatus());
         };
         if (!valid)
             conflict("INVALID_STATE", "当前状态不能执行该操作");
-        mapper.status(id, target, now());
-        mapper.audit(actor, id, action + row.getStatus(), request.reason(), now());
+        mapper.status(id, target, now);
+        mapper.audit(actor, id, action + row.getStatus(), request.reason(), now);
         return view(content(require(id)), null);
     }
 
@@ -512,7 +484,7 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
         editableBy(first, shop);
         source = require(id);
         var original = content(source);
-        view(original, shop);
+        MarketingActivityViews.requireVisible(original.full(), shop);
         String scope = "VERSION:" + id;
         var previous = mapper.request(actor, scope, key);
         if (previous != null) {
@@ -535,8 +507,7 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
         next.setRequestHash(hash.hash(request));
         mapper.insert(next);
         writeRules(next.getId(), draft);
-        for (var proposal : draft.budgetProposals())
-            mapper.insertBudget(next.getId(), proposal);
+        mapper.insertBudgets(next.getId(), draft.budgetProposals());
         mapper.audit(actor, next.getId(), "ACTIVITY_VERSION_CREATED", request.reason(), now());
         return view(content(require(next.getId())), shop);
     }
@@ -552,7 +523,7 @@ public class MarketingActivityServiceImpl implements MarketingActivityService, P
         var row = require(id);
         var now = now();
         String target = null;
-        if (Set.of("APPROVED", "RUNNING", "PAUSED").contains(row.getStatus()) && !row.getEndAt().isAfter(now))
+        if (MarketingActivityViews.hasEnded(row, now))
             target = "ENDED";
         else if (row.getStatus().equals("APPROVED") && !row.getStartAt().isAfter(now))
             target = "RUNNING";

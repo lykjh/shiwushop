@@ -13,12 +13,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.ObjectMapper;
 
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -31,13 +31,15 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT, properties = {
-        "spring.autoconfigure.exclude=", "server.port=18127", "shop.member.enabled=false",
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "spring.autoconfigure.exclude=", "shop.member.enabled=false",
         "shop.marketing.enabled=false", "shop.privacy.key-v1-base64=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "spring.datasource.url=jdbc:mysql://127.0.0.1:24306/shiwushop_trade_test4_20261105b"
                 + "?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai",
         "spring.data.redis.host=127.0.0.1", "spring.data.redis.port=28379", "spring.data.redis.database=12"})
 class MultiPackageShipmentTest {
+    @LocalServerPort int port;
+
     @DynamicPropertySource
     static void databaseCredentials(DynamicPropertyRegistry properties) {
         properties.add("spring.datasource.username",
@@ -62,7 +64,7 @@ class MultiPackageShipmentTest {
             assertEquals(true, connection.getMetaData().getURL()
                     .startsWith("jdbc:mysql://127.0.0.1:24306/shiwushop_trade_test4_20261105b"));
         }
-        fixture = new CommerceFixture(jdbc, "http://127.0.0.1:18127");
+        fixture = new CommerceFixture(jdbc, "http://127.0.0.1:" + port);
     }
 
     @AfterEach
@@ -118,7 +120,7 @@ class MultiPackageShipmentTest {
         assertEquals("NOT_RECEIVED", orders.fulfillmentProgress(order).getReceiptProgress());
         assertEquals(first.shipmentId(), shipments.shipPackage(
                 fixture.catalog.merchant.id(), fixture.catalog.shop, order, firstRequest).shipmentId());
-        assertEquals(10, Duration.between(first.shippedAt(), first.autoConfirmAt()).toDays());
+        assertNull(first.autoConfirmAt());
         assertEquals(409, assertThrows(BusinessException.class,
                 () -> shipments.shipPackage(fixture.catalog.merchant.id(), fixture.catalog.shop, order,
                         new ShipmentPackageCreateDTO("parcel-too-many", "顺丰", "SF-EXCESS",
@@ -278,8 +280,9 @@ class MultiPackageShipmentTest {
         assertEquals(1, orders.fulfillmentProgress(order).getEffectiveShippedQuantity());
         assertEquals(stockBeforeRefund, jdbc.queryForObject("SELECT stock FROM skus WHERE id=?",
                 Integer.class, fixture.sku));
-        assertEquals(false, shipments.confirmDue(first.shipmentId()));
-        jdbc.update("UPDATE shipments SET shipped_at=NOW()-INTERVAL 11 DAY, "
+        assertEquals(true, shipments.confirmDue(first.shipmentId()));
+        assertEquals("SHIPPED", shipments.buyerPackages(fixture.buyer.id(), order).getFirst().status());
+        jdbc.update("UPDATE shipments SET shipped_at=NOW()-INTERVAL 12 DAY, carrier_signed_at=NOW()-INTERVAL 11 DAY, "
                 + "auto_confirm_at=NOW()-INTERVAL 1 DAY WHERE id=?", first.shipmentId());
         assertEquals(true, shipments.confirmDue(first.shipmentId()));
         assertEquals(true, shipments.confirmDue(first.shipmentId()));

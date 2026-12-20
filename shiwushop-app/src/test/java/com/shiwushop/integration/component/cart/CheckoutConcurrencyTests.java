@@ -43,14 +43,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.shiwushop.support.MockLogin.withMockLogin;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 @SpringBootTest(properties = "shop.privacy.key-v1-base64=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
@@ -246,11 +246,14 @@ class CheckoutConcurrencyTests {
                 secondSkuId = sku.getId();
             jdbc.update("INSERT INTO cart_items(user_id,sku_id,quantity) VALUES (?,?,1)", firstUserId, sku.getId());
         }
+        var firstMovements = new AtomicInteger();
         doAnswer(invocation -> {
-            if (secondSkuId.equals(invocation.getArgument(0)))
-                throw new IllegalStateException("模拟第二店铺写入失败");
-            return invocation.callRealMethod();
-        }).when(movementMapper).insertOrderDeduct(anyLong(), anyLong(), anyInt(), anyInt(), anyString());
+            firstMovements.set(jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM inventory_movements WHERE sku_id=? AND reason='ORDER_DEDUCT'",
+                    Integer.class, skuIds[0]));
+            throw new IllegalStateException("模拟第二店铺写入失败");
+        }).when(movementMapper).insertOrderDeductions(anyLong(),
+                argThat(lines -> lines.stream().anyMatch(line -> secondSkuId.equals(line.skuId()))));
         List<Long> cartIds = jdbc.queryForList("SELECT id FROM cart_items WHERE user_id=? ORDER BY sku_id", Long.class,
                 firstUserId);
         String body = new ObjectMapper().writeValueAsString(Map.of("cartItemIds", cartIds,
@@ -259,6 +262,7 @@ class CheckoutConcurrencyTests {
         MvcResult result = mockMvc.perform(post("/checkouts").with(withMockLogin(session(firstUserId)))
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
         assertEquals(500, result.getResponse().getStatus());
+        assertEquals(1, firstMovements.get(), "注入失败时第一家店的扣减必须已经落库");
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM orders WHERE user_id=?", Integer.class, firstUserId));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM checkout_requests WHERE user_id=?", Integer.class,
                 firstUserId));

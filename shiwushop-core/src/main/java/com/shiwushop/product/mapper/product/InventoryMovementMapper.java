@@ -1,5 +1,8 @@
 package com.shiwushop.product.mapper.product;
 
+import com.shiwushop.product.vo.stock.OrderDeduction;
+import com.shiwushop.product.vo.stock.ReturnLine;
+import com.shiwushop.product.dto.inventory.InventoryMovementReason;
 import com.shiwushop.product.dto.inventory.InventoryMovementQuery;
 import com.shiwushop.product.vo.inventory.InventoryMovementVO;
 import com.shiwushop.product.entity.inventory.MarketingInventoryMovement;
@@ -47,30 +50,29 @@ public interface InventoryMovementMapper {
                              @Param("balanceAfter") int balanceAfter,
                              @Param("operationKey") String operationKey);
 
-    /** 记录指定订单项导致的库存扣减和扣减后余额。 */
     @Insert("""
+            <script>
             INSERT INTO inventory_movements (sku_id, order_item_id, reason, delta, balance_after, operation_key)
-            VALUES (#{skuId}, #{orderItemId}, 'ORDER_DEDUCT', #{delta}, #{balanceAfter}, #{operationKey})
+            VALUES
+            <foreach collection="lines" item="line" separator=",">
+              (#{line.skuId}, #{line.orderItemId}, 'ORDER_DEDUCT', -#{line.quantity}, #{line.balanceAfter},
+               CONCAT('CHECKOUT_DEDUCT:', #{orderId}, ':', #{line.skuId}))
+            </foreach>
+            </script>
             """)
-    int insertOrderDeduct(@Param("skuId") Long skuId, @Param("orderItemId") Long orderItemId,
-                          @Param("delta") int delta, @Param("balanceAfter") int balanceAfter,
-                          @Param("operationKey") String operationKey);
+    int insertOrderDeductions(@Param("orderId") Long orderId, @Param("lines") List<OrderDeduction> lines);
 
-    /** 记录取消订单后的库存返还及返还后余额。 */
-    @Insert("""
-            INSERT INTO inventory_movements (sku_id, order_item_id, reason, delta, balance_after, operation_key)
-            VALUES (#{skuId}, #{orderItemId}, 'ORDER_CANCEL_RETURN', #{quantity}, #{balanceAfter}, #{operationKey})
-            """)
-    int insertOrderCancelReturn(@Param("skuId") Long skuId, @Param("orderItemId") Long orderItemId,
-                                @Param("quantity") int quantity, @Param("balanceAfter") int balanceAfter,
-                                @Param("operationKey") String operationKey);
+    record StockReturn(ReturnLine line, int balanceAfter) {}
 
-    /** 记录退款后的库存返还及返还后余额。 */
     @Insert("""
+            <script>
             INSERT INTO inventory_movements (sku_id, order_item_id, reason, delta, balance_after, operation_key)
-            VALUES (#{skuId}, #{orderItemId}, 'REFUND_RETURN', #{quantity}, #{balanceAfter}, #{operationKey})
+            VALUES
+            <foreach collection="rows" item="row" separator=",">
+              (#{row.line.skuId}, #{row.line.orderItemId}, #{reason}, #{row.line.quantity},
+               #{row.balanceAfter}, #{row.line.operationKey})
+            </foreach>
+            </script>
             """)
-    int insertRefundReturn(@Param("skuId") Long skuId, @Param("orderItemId") Long orderItemId,
-                           @Param("quantity") int quantity, @Param("balanceAfter") int balanceAfter,
-                           @Param("operationKey") String operationKey);
+    int insertReturns(@Param("reason") InventoryMovementReason reason, @Param("rows") List<StockReturn> rows);
 }

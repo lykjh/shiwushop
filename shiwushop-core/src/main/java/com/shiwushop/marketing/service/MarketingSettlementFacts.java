@@ -2,6 +2,7 @@ package com.shiwushop.marketing.service;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 /** 成交时冻结的营销承担和已执行冲回；不按现行活动规则重新报价。 */
 public interface MarketingSettlementFacts {
@@ -41,5 +42,5 @@ public interface MarketingSettlementFacts {
     }
 
     /** 读取订单的优惠承担快照和已经冲回的金额，供结算核对。 */
-    Snapshot snapshot(long orderId);
+    Map<Long, Snapshot> snapshots(List<Long> orderIds);
 }

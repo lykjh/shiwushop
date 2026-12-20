@@ -1,17 +1,21 @@
 package com.shiwushop.integration.component.shipment;
 
+import com.shiwushop.merchant.service.MerchantShopAccess;
 import com.shiwushop.trade.dto.shipment.ShipmentCreateDTO;
+import com.shiwushop.trade.dto.shipment.ShipmentPackageCreateDTO;
 import com.shiwushop.trade.vo.shipment.ShipmentVO;
 import com.shiwushop.common.BusinessException;
 import com.shiwushop.trade.entity.shipment.Shipment;
 import com.shiwushop.trade.entity.status.ShipmentStatus;
 import com.shiwushop.trade.mapper.shipment.ShipmentMapper;
 import com.shiwushop.trade.service.ShipmentService;
+import com.shiwushop.trade.shipment.ShipmentConfirmConsumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -22,10 +26,14 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 
 @SpringBootTest
 class ShipmentConcurrencyTests {
@@ -35,6 +43,8 @@ class ShipmentConcurrencyTests {
     private ShipmentService service;
     @Autowired
     private ShipmentMapper shipments;
+    @MockitoSpyBean
+    private MerchantShopAccess access;
     private final List<Long> orderIds = new ArrayList<>();
     private final List<Long> shopIds = new ArrayList<>();
     private final List<Long> categoryIds = new ArrayList<>();
@@ -50,6 +60,7 @@ class ShipmentConcurrencyTests {
             jdbc.update("DELETE si FROM shipment_items si JOIN shipments s ON s.id=si.shipment_id " +
                     "WHERE s.order_id=?", orderId);
             jdbc.update("DELETE FROM shipments WHERE order_id=?", orderId);
+            jdbc.update("DELETE FROM after_sale_cases WHERE order_id=?", orderId);
             jdbc.update("DELETE FROM order_items WHERE order_id=?", orderId);
             jdbc.update("DELETE FROM orders WHERE id=?", orderId);
         }
@@ -67,7 +78,45 @@ class ShipmentConcurrencyTests {
     }
 
     @Test
-    void concurrentShipmentsCreateOneRecordAndOneEvent() throws Exception {
+    void saleRequestedBeforeOrderLockStopsPendingPackage() throws Exception {
+        Fixture f = fixture();
+        long item = jdbc.queryForObject("SELECT id FROM order_items WHERE order_id=?", Long.class, f.orderId());
+        var request = new ShipmentPackageCreateDTO("parcel", "顺丰", "SF" + f.orderId(),
+                List.of(new ShipmentPackageCreateDTO.Item(item, 1)));
+        var authorized = new CountDownLatch(1);
+        var proceed = new CountDownLatch(1);
+        doAnswer(call -> {
+            Object shop = call.callRealMethod();
+            authorized.countDown();
+            assertTrue(proceed.await(10, TimeUnit.SECONDS));
+            return shop;
+        }).when(access).requireRoleForUpdate(eq(f.merchant()), eq(f.shopId()), eq("FULFILLMENT"), anyString());
+
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var result = pool.submit(() -> {
+                try {
+                    service.shipPackage(f.merchant(), f.shopId(), f.orderId(), request);
+                    return 200;
+                } catch (BusinessException conflict) {
+                    return conflict.getCode();
+                }
+            });
+            try {
+                assertTrue(authorized.await(10, TimeUnit.SECONDS));
+                jdbc.update("""
+                        INSERT INTO after_sale_cases(order_id,type,status,reason,refund_amount,requested_at)
+                        VALUES (?,'REFUND_ONLY','REQUESTED','取消发货',40,NOW())
+                        """, f.orderId());
+            } finally {
+                proceed.countDown();
+            }
+            assertEquals(409, result.get(10, TimeUnit.SECONDS));
+            assertEquals(0, shipments.countByOrderId(f.orderId()));
+        }
+    }
+
+    @Test
+    void concurrentShipmentsCreateOneRecordWithoutSchedulingReceipt() throws Exception {
         Fixture fixture = fixture();
         ShipmentCreateDTO request = new ShipmentCreateDTO("顺丰", "SF123");
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
@@ -87,9 +136,42 @@ class ShipmentConcurrencyTests {
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM shipments WHERE order_id=?",
                 Integer.class, fixture.orderId()));
         Shipment shipment = shipments.selectByOrderId(fixture.orderId());
-        assertEquals(1, jdbc.queryForObject(
+        assertEquals(0, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM outbox_events WHERE aggregate_type='SHIPMENT' AND aggregate_id=?",
                 Integer.class, shipment.getId()));
+    }
+
+    @Test
+    void expiryScanAndRedeliveredMessageConfirmTheParcelOnlyOnce() throws Exception {
+        Fixture fixture = fixture();
+        service.ship(fixture.merchant(), fixture.shopId(), fixture.orderId(), new ShipmentCreateDTO("顺丰", "SF123"));
+        Long id = shipments.selectByOrderId(fixture.orderId()).getId();
+        var due = LocalDateTime.now().minusSeconds(5).withNano(0);
+        jdbc.update("UPDATE shipments SET shipped_at=?, carrier_signed_at=?, auto_confirm_at=? WHERE id=?",
+                due.minusDays(4), due.minusDays(3), due, id);
+        var consumer = new ShipmentConfirmConsumer(service);
+        assertTrue(service.dueShipmentIds().contains(id));
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            CountDownLatch start = new CountDownLatch(1);
+            var scan = pool.submit(() -> {
+                start.await();
+                return service.confirmDue(id);
+            });
+            var message = pool.submit(() -> {
+                start.await();
+                consumer.handle("shipment:" + id);
+                return null;
+            });
+            start.countDown();
+            assertTrue(scan.get(10, TimeUnit.SECONDS));
+            message.get(10, TimeUnit.SECONDS);
+        }
+        consumer.handle("shipment:" + id);
+        assertEquals(ShipmentStatus.CONFIRMED, shipments.selectById(id).getStatus());
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM audit_events WHERE target_type='SHIPMENT'
+                  AND action='SHIPMENT_CONFIRMED_BY_SYSTEM' AND target_id=?
+                """, Integer.class, id));
     }
 
     @Test
@@ -98,8 +180,9 @@ class ShipmentConcurrencyTests {
         service.ship(fixture.merchant(), fixture.shopId(), fixture.orderId(),
                 new ShipmentCreateDTO("顺丰", "SF123"));
         Shipment shipment = shipments.selectByOrderId(fixture.orderId());
-        jdbc.update("UPDATE shipments SET shipped_at=?, auto_confirm_at=? WHERE id=?",
-                LocalDateTime.now().minusDays(11), LocalDateTime.now().minusSeconds(1), shipment.getId());
+        var due = LocalDateTime.now().minusSeconds(1);
+        jdbc.update("UPDATE shipments SET shipped_at=?, carrier_signed_at=?, auto_confirm_at=? WHERE id=?",
+                due.minusDays(4), due.minusDays(3), due, shipment.getId());
 
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
             CountDownLatch start = new CountDownLatch(1);

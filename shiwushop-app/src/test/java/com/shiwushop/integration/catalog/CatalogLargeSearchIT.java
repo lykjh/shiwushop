@@ -1,7 +1,7 @@
 package com.shiwushop.integration.catalog;
 
-import com.shiwushop.product.search.SearchGateway;
-import com.shiwushop.product.search.SearchIndexSource;
+import com.shiwushop.product.search.DiscoveryQuery;
+import com.shiwushop.product.search.DiscoveryService;
 import com.shiwushop.support.CatalogFixture;
 import com.shiwushop.support.HttpAccountClient;
 import org.junit.jupiter.api.Test;
@@ -10,33 +10,30 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 显式运行的串行目录功能基线；只使用测试专库和 SHOP_SEARCH_URL 指向的独占索引。 */
+/** 显式运行的串行目录功能基线；只使用独占的目录测试库。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.autoconfigure.exclude=", "spring.datasource.hikari.maximum-pool-size=2",
-        "shop.search.url=${SHOP_SEARCH_URL}", "shop.search.discovery-enabled=true", "shop.search.worker-enabled=false",
         "shop.search.cursor-secret=local-large-search-secret-at-least-32-bytes"})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class CatalogLargeSearchIT {
     @LocalServerPort int port;
     @Autowired JdbcTemplate jdbc;
-    @Autowired SearchIndexSource source;
-    @Autowired SearchGateway search;
     @Autowired ObjectMapper json;
+    @Autowired DiscoveryService discovery;
+    @Autowired TransactionTemplate tx;
 
     @Test
     void tenThousandProductsHaveCompleteCursorAndSparseShopResults() throws Exception {
-        String endpoint = Objects.requireNonNull(System.getenv("SHOP_SEARCH_URL"), "独占搜索地址未设置");
+        String schema = jdbc.queryForObject("SELECT DATABASE()", String.class);
+        assertNotNull(schema);
+        assertTrue(schema.startsWith("shiwushop_catalog_"), schema);
         CatalogFixture dense = new CatalogFixture(jdbc);
         CatalogFixture sparse = new CatalogFixture(jdbc);
         try (HttpAccountClient client = new HttpAccountClient("http://127.0.0.1:" + port)) {
@@ -65,27 +62,13 @@ class CatalogLargeSearchIT {
                         Long.class, sparse.shop);
                 assertEquals(10_000, denseIds.size());
                 assertEquals(10, sparseIds.size());
-                List<Long> all = new ArrayList<>(denseIds);
-                all.addAll(sparseIds);
-                for (int start = 0; start < all.size(); start += 500) {
-                    List<Long> ids = all.subList(start, Math.min(start + 500, all.size()));
-                    Map<Long, Map<String, Object>> documents = source.productDocuments(ids);
-                    assertEquals(ids.size(), documents.size());
-                    StringBuilder bulk = new StringBuilder();
-                    for (long id : ids) {
-                        bulk.append(json.writeValueAsString(Map.of("index",
-                                Map.of("_index", "shiwushop-products-v2", "_id", id)))).append('\n');
-                        bulk.append(json.writeValueAsString(documents.get(id))).append('\n');
-                    }
-                    assertFalse(search.bulk(bulk.toString()).path("errors").asBoolean());
-                }
-
+                assertFirstPageCost(dense.shop, denseIds, prefix);
                 Set<Long> seen = new HashSet<>();
                 List<Long> millis = new ArrayList<>();
                 String cursor = null;
                 int pages = 0;
                 do {
-                    String path = "/discovery/products?shopId=" + dense.shop + "&size=50"
+                    String path = "/discovery/products?shopId=" + dense.shop + "&size=50&q=" + prefix
                             + (cursor == null ? "" : "&cursor=" + java.net.URLEncoder.encode(cursor,
                             java.nio.charset.StandardCharsets.UTF_8));
                     long start = System.nanoTime();
@@ -99,41 +82,52 @@ class CatalogLargeSearchIT {
                     pages++;
                     assertTrue(pages <= 201, "游标未收敛");
                 } while (cursor != null);
-                assertEquals(10_000, seen.size());
-                var sparseResponse = client.get("/discovery/products?shopId=" + sparse.shop + "&size=50");
+                assertEquals(new HashSet<>(denseIds), seen);
+                var sparseResponse = client.get("/discovery/products?shopId=" + sparse.shop + "&size=50&q=" + prefix);
                 assertEquals(200, sparseResponse.statusCode(), sparseResponse.body());
-                assertEquals(10, json.readTree(sparseResponse.body()).path("data").path("items").size());
+                Set<Long> sparseResults = new HashSet<>();
+                var items = json.readTree(sparseResponse.body()).path("data").path("items");
+                for (var item : items)
+                    assertTrue(sparseResults.add(item.path("id").asLong()), "游标重复商品");
+                assertEquals(new HashSet<>(sparseIds), sparseResults);
                 Collections.sort(millis);
                 System.out.printf("D2_LARGE products=%d sparse=%d pages=%d p95Ms=%d p99Ms=%d%n",
                         seen.size(), sparseIds.size(), pages, percentile(millis, 0.95), percentile(millis, 0.99));
-                for (long shop : List.of(dense.shop, sparse.shop)) {
-                    String plan = jdbc.queryForObject("EXPLAIN ANALYZE SELECT p.id FROM products p "
-                            + "FORCE INDEX (idx_products_shop_status_id) WHERE p.shop_id=? "
-                            + "AND p.status='ON_SALE' ORDER BY p.id DESC LIMIT 50", String.class, shop);
-                    System.out.println("D2_LARGE_SCAN shop=" + shop + " plan=" + plan);
-                }
             } finally {
-                try {
-                    String body = json.writeValueAsString(Map.of("query", Map.of("terms",
-                            Map.of("shopId", List.of(dense.shop, sparse.shop)))));
-                    try (HttpClient http = HttpClient.newHttpClient()) {
-                        var response = http.send(HttpRequest.newBuilder(URI.create(endpoint
-                                + "/shiwushop-products-v2/_delete_by_query?refresh=true"))
-                                .timeout(Duration.ofSeconds(60))
-                                .header("Content-Type", "application/json")
-                                .POST(HttpRequest.BodyPublishers.ofString(body)).build(),
-                                HttpResponse.BodyHandlers.ofString());
-                        assertEquals(200, response.statusCode(), response.body());
-                    }
-                } finally {
-                    jdbc.update("DELETE FROM skus WHERE product_id IN (SELECT id FROM products WHERE shop_id=?)",
-                            dense.shop);
-                    jdbc.update("DELETE FROM products WHERE shop_id=?", dense.shop);
-                    sparse.close();
-                    dense.close();
-                }
+                jdbc.update("DELETE FROM skus WHERE product_id IN (SELECT id FROM products WHERE shop_id=?)",
+                        dense.shop);
+                jdbc.update("DELETE FROM products WHERE shop_id=?", dense.shop);
+                sparse.close();
+                dense.close();
             }
         }
+    }
+
+    private void assertFirstPageCost(long shop, List<Long> ids, String keyword) {
+        List<Long> newest = ids.reversed().subList(0, 50);
+        long browse = keyReads(shop, null, newest);
+        long search = keyReads(shop, keyword, newest);
+        System.out.printf("D2_KEYS products=%d browse=%d search=%d%n", ids.size(), browse, search);
+        // MySQL Handler_read_key 记录本连接的按键读取，允许索引统计和版本差异。
+        // 全文匹配仍需归并所有命中，库存和价格应只为本页候选读取。
+        assertAll(
+                () -> assertTrue(browse > 0 && browse < 1500, "普通店铺页按键读取 " + browse),
+                () -> assertTrue(search > 0 && search < ids.size() * 2L, "关键词店铺页按键读取 " + search));
+    }
+
+    private long keyReads(long shop, String keyword, List<Long> newest) {
+        return tx.execute(status -> {
+            long start = keyReads();
+            var page = discovery.list(new DiscoveryQuery(keyword, null, null, shop, null, null, 50), null, null);
+            long reads = keyReads() - start;
+            assertTrue(page.hasMore());
+            assertEquals(newest, page.items().stream().map(item -> item.id()).toList());
+            return reads;
+        });
+    }
+
+    private long keyReads() {
+        return jdbc.queryForObject("SHOW SESSION STATUS LIKE 'Handler_read_key'", (rs, row) -> rs.getLong(2));
     }
 
     private static long percentile(List<Long> sorted, double rank) {

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -20,13 +21,15 @@ import java.util.Objects;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT, properties = {
-        "spring.autoconfigure.exclude=", "server.port=18128", "shop.member.enabled=false",
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "spring.autoconfigure.exclude=", "shop.member.enabled=false",
         "shop.marketing.enabled=false", "shop.privacy.key-v1-base64=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "spring.datasource.url=jdbc:mysql://127.0.0.1:24306/shiwushop_trade_test4_20261105b"
                 + "?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai",
         "spring.data.redis.host=127.0.0.1", "spring.data.redis.port=28379", "spring.data.redis.database=12"})
 class ManualSettlementHttpTest {
+    @LocalServerPort int port;
+
     @DynamicPropertySource
     static void credentials(DynamicPropertyRegistry properties) {
         properties.add("spring.datasource.username",
@@ -47,7 +50,7 @@ class ManualSettlementHttpTest {
             assertTrue(db.getMetaData().getURL()
                     .startsWith("jdbc:mysql://127.0.0.1:24306/shiwushop_trade_test4_20261105b"));
         }
-        fixture = new CommerceFixture(jdbc, "http://127.0.0.1:18128");
+        fixture = new CommerceFixture(jdbc, "http://127.0.0.1:" + port);
         admins = new TestAccounts(jdbc);
         admin = admins.create("ADMIN", "Shop123!");
     }
@@ -81,7 +84,7 @@ class ManualSettlementHttpTest {
         jdbc.update("UPDATE orders SET fully_received_at=DATE_SUB(NOW(), INTERVAL 8 DAY) WHERE id=?", order);
         assertEquals(403, fixture.client.get("/admin/manual-settlements/candidates?shopId="
                 + fixture.catalog.shop).statusCode());
-        try (var client = CommerceFixture.login("http://127.0.0.1:18128", admin)) {
+        try (var client = CommerceFixture.login("http://127.0.0.1:" + port, admin)) {
             assertEquals(200, client.get("/admin/manual-settlements/candidates?shopId="
                     + fixture.catalog.shop).statusCode());
             var created = client.post("/admin/manual-settlements", Map.of(
@@ -111,7 +114,7 @@ class ManualSettlementHttpTest {
             assertEquals(404, fixture.client.get("/merchant/manual-settlements/" + id).statusCode());
             var newOwner = admins.create("MERCHANT", "Shop123!");
             jdbc.update("UPDATE shops SET owner_user_id=? WHERE id=?", newOwner.id(), fixture.catalog.shop);
-            try (var other = CommerceFixture.login("http://127.0.0.1:18128", newOwner)) {
+            try (var other = CommerceFixture.login("http://127.0.0.1:" + port, newOwner)) {
                 assertEquals(404, other.get("/merchant/manual-settlements/" + id).statusCode());
                 assertEquals(200, fixture.merchantClient.get("/merchant/manual-settlements/" + id).statusCode());
             } finally {

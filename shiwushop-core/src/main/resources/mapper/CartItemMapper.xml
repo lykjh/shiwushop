@@ -6,6 +6,24 @@
         FROM cart_items WHERE id = #{id} AND user_id = #{userId} FOR UPDATE
     </select>
 
+    <sql id="checkoutItems">
+        SELECT id, user_id AS userId, sku_id AS skuId, quantity
+        FROM cart_items FORCE INDEX (PRIMARY)
+        WHERE user_id = #{userId} AND id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY id
+    </sql>
+    <select id="selectOwned" resultType="com.shiwushop.trade.entity.cart.CartItem">
+        <include refid="checkoutItems"/>
+    </select>
+    <select id="lockOwned" resultType="com.shiwushop.trade.entity.cart.CartItem">
+        <include refid="checkoutItems"/> FOR UPDATE
+    </select>
+    <delete id="deleteOwned">
+        DELETE FROM cart_items WHERE user_id = #{userId} AND id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+
     <insert id="insertOrUpdateCartItem">
         INSERT INTO cart_items (user_id, sku_id, quantity)
         VALUES (#{userId}, #{skuId}, #{quantity})

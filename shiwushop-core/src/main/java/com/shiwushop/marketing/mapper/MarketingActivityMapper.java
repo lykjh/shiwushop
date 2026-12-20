@@ -6,6 +6,7 @@ import org.apache.ibatis.annotations.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 
 /** 管理活动版本、适用商品、优惠规则、预算提案和审核记录的持久化。 */
@@ -144,10 +145,6 @@ public interface MarketingActivityMapper {
     @Select("SELECT * FROM marketing_activities WHERE id=#{id}")
     MarketingActivity find(Long id);
 
-    /** 以共享锁读取指定活动版本。 */
-    @Select("SELECT * FROM marketing_activities WHERE id=#{id} FOR SHARE")
-    MarketingActivity share(Long id);
-
     /** 以写锁读取指定活动版本。 */
     @Select("SELECT * FROM marketing_activities WHERE id=#{id} FOR UPDATE")
     MarketingActivity lock(Long id);
@@ -158,13 +155,16 @@ public interface MarketingActivityMapper {
             <if test='shopId!=null'>AND EXISTS(SELECT 1 FROM marketing_budgets b WHERE b.activity_id=a.id AND b.shop_id=#{shopId})</if>
             <if test='afterId!=null'>AND a.id &lt; #{afterId}</if>
             <if test='type!=null'>AND a.activity_type=#{type}</if>
-            <if test='status!=null'>AND a.status=#{status}</if>
+            <if test='status!=null'>
+              AND CASE WHEN a.status IN ('APPROVED','RUNNING','PAUSED') AND a.end_at&lt;=#{now}
+                       THEN 'ENDED' ELSE a.status END = #{status}
+            </if>
             <if test='code!=null'>AND a.activity_code=#{code}</if>
             ORDER BY a.id DESC LIMIT #{limit}</script>
             """)
     List<MarketingActivity> list(@Param("shopId") Long shopId, @Param("afterId") Long afterId,
                                  @Param("type") String type, @Param("status") String status, @Param("code") String code,
-                                 @Param("limit") int limit);
+                                 @Param("limit") int limit, @Param("now") LocalDateTime now);
 
     /** 保存活动版本、规则及请求校验信息。 */
     @Insert("""
@@ -196,35 +196,47 @@ public interface MarketingActivityMapper {
     void decision(@Param("id") Long id, @Param("status") String status, @Param("actor") Long actor,
                   @Param("reason") String reason, @Param("now") LocalDateTime now);
 
-    /** 读取活动适用 SKU 和各等级会员价。 */
-    @Select("""
-            SELECT s.*,sp.price silver,gp.price gold,pp.price platinum
-            FROM marketing_activity_skus s
+    String MEMBER_PRICES = """
             LEFT JOIN marketing_member_prices sp ON sp.activity_sku_id=s.id AND sp.level_code='SILVER'
             LEFT JOIN marketing_member_prices gp ON gp.activity_sku_id=s.id AND gp.level_code='GOLD'
             LEFT JOIN marketing_member_prices pp ON pp.activity_sku_id=s.id AND pp.level_code='PLATINUM'
-            WHERE s.activity_id=#{id} ORDER BY s.id FOR UPDATE
-            """)
+            """;
+
+    /** 读取活动适用 SKU 和各等级会员价。 */
+    @Select("SELECT s.*,sp.price silver,gp.price gold,pp.price platinum FROM marketing_activity_skus s "
+            + MEMBER_PRICES + " WHERE s.activity_id=#{id} ORDER BY s.id FOR UPDATE")
     List<ActivityScope> scopes(Long id);
 
-    /** 插入活动适用 SKU 与购买、组团或砍价规则。 */
+    /** 按请求顺序回填活动范围 ID，会员价和赠品只引用本次写入的行。 */
     @Insert("""
+            <script>
             INSERT INTO marketing_activity_skus(activity_id,sku_id,scope_role,activity_price,per_user_limit,sales_limit,
               team_size,participation_seconds,bargain_start_price,bargain_target_price,required_helpers,daily_help_limit,
               max_open_sessions,point_cost_units,unit_cost_amount)
-            VALUES(#{activityId},#{draft.skuId},#{draft.scopeRole},#{draft.activityPrice},#{draft.perUserLimit},#{draft.salesLimit},
-              #{draft.teamSize},#{draft.participationSeconds},#{draft.bargainStartPrice},#{draft.bargainTargetPrice},
-              #{draft.requiredHelpers},#{draft.dailyHelpLimit},#{draft.maxOpenSessions},#{draft.pointCostUnits},#{draft.unitCostAmount})
+            VALUES
+            <foreach collection="rows" item="r" separator=",">
+              (#{r.activityId},#{r.draft.skuId},#{r.draft.scopeRole},#{r.draft.activityPrice},#{r.draft.perUserLimit},
+               #{r.draft.salesLimit},#{r.draft.teamSize},#{r.draft.participationSeconds},#{r.draft.bargainStartPrice},
+               #{r.draft.bargainTargetPrice},#{r.draft.requiredHelpers},#{r.draft.dailyHelpLimit},
+               #{r.draft.maxOpenSessions},#{r.draft.pointCostUnits},#{r.draft.unitCostAmount})
+            </foreach>
+            </script>
             """)
-    @Options(useGeneratedKeys = true, keyProperty = "id")
-    void insertScope(ActivityScope.Insert row);
+    @Options(useGeneratedKeys = true, keyProperty = "rows.id")
+    int insertScopes(@Param("rows") List<ActivityScope.Insert> rows);
 
-    /** 保存指定活动 SKU 的各等级会员价。 */
     @Insert("""
+            <script>
             INSERT INTO marketing_member_prices(activity_sku_id,level_code,price)
-            VALUES(#{id},'SILVER',#{prices.silver}),(#{id},'GOLD',#{prices.gold}),(#{id},'PLATINUM',#{prices.platinum})
+            VALUES
+            <foreach collection="rows" item="r" separator=",">
+              (#{r.id},'SILVER',#{r.draft.memberPrices.silver}),
+              (#{r.id},'GOLD',#{r.draft.memberPrices.gold}),
+              (#{r.id},'PLATINUM',#{r.draft.memberPrices.platinum})
+            </foreach>
+            </script>
             """)
-    void prices(@Param("id") Long id, @Param("prices") MemberPrices prices);
+    void insertPrices(@Param("rows") List<ActivityScope.Insert> rows);
 
     /** 查询活动的优惠门槛、减免和赠品档位。 */
     @Select("""
@@ -233,16 +245,22 @@ public interface MarketingActivityMapper {
             """)
     List<TierDraft> tiers(Long id);
 
-    /** 保存活动的指定满减或赠品档位。 */
+    record TierInsert(TierDraft draft, Long giftId) {}
+
     @Insert("""
+            <script>
             INSERT INTO marketing_threshold_tiers(activity_id,threshold_amount,reduction_amount,gift_activity_sku_id,gift_quantity)
-            VALUES(#{id},#{tier.thresholdAmount},#{tier.reductionAmount},#{giftId},#{tier.giftQuantity})
+            VALUES
+            <foreach collection="tiers" item="t" separator=",">
+              (#{id},#{t.draft.thresholdAmount},#{t.draft.reductionAmount},#{t.giftId},#{t.draft.giftQuantity})
+            </foreach>
+            </script>
             """)
-    void insertTier(@Param("id") Long id, @Param("tier") TierDraft tier, @Param("giftId") Long giftId);
+    void insertTiers(@Param("id") Long id, @Param("tiers") List<TierInsert> tiers);
 
     /** 锁定并读取活动的优惠券规则。 */
     @Select("""
-            SELECT face_amount,threshold_amount,issue_limit,per_user_limit,claim_end_at,validity_days,fixed_expire_at,
+            SELECT activity_id,face_amount,threshold_amount,issue_limit,per_user_limit,claim_end_at,validity_days,fixed_expire_at,
               grant_mode,member_level_code FROM marketing_coupon_rules WHERE activity_id=#{id} FOR UPDATE
             """)
     ActivityCouponRule coupon(Long id);
@@ -282,12 +300,16 @@ public interface MarketingActivityMapper {
     @Select("SELECT id FROM marketing_budget_entries WHERE budget_id=#{id} ORDER BY id LIMIT 1 FOR UPDATE")
     Long firstEntry(Long id);
 
-    /** 保存活动承担方、店铺、预算及平台分摊比例。 */
     @Insert("""
+            <script>
             INSERT INTO marketing_budgets(activity_id,party,shop_id,budget_amount,platform_share_bp)
-            VALUES(#{id},#{proposal.party},#{proposal.shopId},#{proposal.budgetAmount},#{proposal.platformShareBp})
+            VALUES
+            <foreach collection="proposals" item="p" separator=",">
+              (#{id},#{p.party},#{p.shopId},#{p.budgetAmount},#{p.platformShareBp})
+            </foreach>
+            </script>
             """)
-    void insertBudget(@Param("id") Long id, @Param("proposal") BudgetProposal proposal);
+    void insertBudgets(@Param("id") Long id, @Param("proposals") Collection<BudgetProposal> proposals);
 
     /** 更新预算提案并清除原同意记录，递增预算版本。 */
     @Update("""

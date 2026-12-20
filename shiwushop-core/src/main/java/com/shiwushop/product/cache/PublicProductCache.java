@@ -68,45 +68,54 @@ public class PublicProductCache {
                 || query.minPrice() != null || query.maxPrice() != null) {
             return products.publicList(query);
         }
-        PublicProductPageVO cached;
-        String token = UUID.randomUUID().toString();
+        String token;
         boolean acquired;
         try {
-            cached = readHome();
+            PublicProductPageVO cached = readHome();
             if (cached != null)
                 return cached;
+            token = UUID.randomUUID().toString();
             acquired = Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(LOCK_KEY, token,
                     Duration.ofSeconds(lockSeconds)));
         } catch (DataAccessException | JacksonException e) {
             log.warn("公开商品缓存读取失败：{}", e.getClass().getSimpleName());
             return fallback(query);
         }
-        if (acquired) {
+        return acquired ? loadWithLease(query, token) : waitForPage(query);
+    }
+
+    private PublicProductPageVO loadWithLease(PublicProductQuery query, String token) {
+        try {
+            PublicProductPageVO cached = readHomeOrMiss();
+            if (cached != null)
+                return cached;
+            PublicProductPageVO result = products.publicList(query);
+            fillIfOwner(token, result);
+            return result;
+        } finally {
             try {
-                cached = readHomeOrMiss();
-                if (cached != null)
-                    return cached;
-                PublicProductPageVO result = products.publicList(query);
-                try {
-                    redis.execute(FILL_IF_OWNER, List.of(HOME_KEY, LOCK_KEY), token,
-                            json.writeValueAsString(result), Long.toString(TimeUnit.SECONDS.toMillis(ttlSeconds)));
-                } catch (DataAccessException | JacksonException e) {
-                    log.warn("公开商品缓存写入失败：{}", e.getClass().getSimpleName());
-                }
-                return result;
-            } finally {
-                try {
-                    redis.execute(RELEASE_LOCK, List.of(LOCK_KEY), token);
-                } catch (DataAccessException e) {
-                    log.warn("公开商品回源租约释放失败：{}", e.getClass().getSimpleName());
-                }
+                redis.execute(RELEASE_LOCK, List.of(LOCK_KEY), token);
+            } catch (DataAccessException e) {
+                log.warn("公开商品回源租约释放失败：{}", e.getClass().getSimpleName());
             }
         }
+    }
+
+    private void fillIfOwner(String token, PublicProductPageVO result) {
+        try {
+            redis.execute(FILL_IF_OWNER, List.of(HOME_KEY, LOCK_KEY), token,
+                    json.writeValueAsString(result), Long.toString(TimeUnit.SECONDS.toMillis(ttlSeconds)));
+        } catch (DataAccessException | JacksonException e) {
+            log.warn("公开商品缓存写入失败：{}", e.getClass().getSimpleName());
+        }
+    }
+
+    private PublicProductPageVO waitForPage(PublicProductQuery query) {
         try {
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis);
             while (System.nanoTime() < deadline) {
                 Thread.sleep(ThreadLocalRandom.current().nextLong(20, 51));
-                cached = readHome();
+                PublicProductPageVO cached = readHome();
                 if (cached != null)
                     return cached;
             }
@@ -115,7 +124,6 @@ public class PublicProductCache {
             throw new BusinessException(503, "商品列表暂不可用", e);
         } catch (DataAccessException | JacksonException e) {
             log.warn("公开商品缓存读取失败：{}", e.getClass().getSimpleName());
-            return fallback(query);
         }
         return fallback(query);
     }

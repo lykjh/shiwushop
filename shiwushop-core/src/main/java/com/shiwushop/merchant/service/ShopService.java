@@ -19,6 +19,12 @@ public interface ShopService {
     /** 在调用方事务中锁定店铺，用于协调归属变更。 */
     Shop lockById(Long shopId);
 
+    /** 在同一个事务中按主键顺序锁定购物车涉及的店铺。 */
+    List<Shop> lockByIds(Collection<Long> ids);
+
+    /** 秒杀事务共享读取店铺归属，允许并行读取并阻止交易期间转店或停业。 */
+    Shop shareById(Long shopId);
+
     /** 按店铺 ID 集合批量读取店铺记录。 */
     List<Shop> findByIds(Collection<Long> shopIds);
 

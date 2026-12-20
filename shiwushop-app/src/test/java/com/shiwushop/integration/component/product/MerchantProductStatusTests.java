@@ -108,17 +108,15 @@ class MerchantProductStatusTests {
         productService.submitListing(f.owner, f.product.getId(), revision);
         Long reviewer = user();
         jdbcTemplate.update("UPDATE user_accounts SET role='ADMIN' WHERE user_id=?", reviewer);
-        productService.decideListing(reviewer, f.product.getId(),
-                new ProductListingDecisionDTO(revision, true, null));
+        var decision = new ProductListingDecisionDTO(revision, true, null);
+        var approved = productService.decideListing(reviewer, f.product.getId(), decision);
+        assertEquals(approved, productService.decideListing(reviewer, f.product.getId(), decision));
         assertEquals(ProductStatus.ON_SALE, productMapper.selectById(f.product.getId()).getStatus());
 
         mockMvc.perform(request(f.product.getId(), "OFF_SALE", session))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("OFF_SALE"));
         assertEquals(ProductStatus.OFF_SALE, productMapper.selectById(f.product.getId()).getStatus());
-        assertEquals(3, jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM outbox_events WHERE event_type = 'SEARCH_PRODUCT_REFRESH' AND aggregate_id = ?",
-                Integer.class, f.product.getId()));
     }
 
     @Test
@@ -144,9 +142,6 @@ class MerchantProductStatusTests {
         mockMvc.perform(request(f.product.getId(), "ON_SALE", session))
                 .andExpect(status().isConflict());
         assertEquals(ProductStatus.DRAFT, productMapper.selectById(f.product.getId()).getStatus());
-        assertEquals(0, jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM outbox_events WHERE event_type = 'SEARCH_PRODUCT_REFRESH' AND aggregate_id = ?",
-                Integer.class, f.product.getId()));
     }
 
     @Test

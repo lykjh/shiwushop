@@ -1,6 +1,7 @@
 package com.shiwushop.aftersale.service;
 
 import com.shiwushop.aftersale.dto.AfterSaleCreateDTO;
+import com.shiwushop.aftersale.dto.AdminRefundReconcileDTO;
 import com.shiwushop.aftersale.dto.AfterSaleReviewDTO;
 import com.shiwushop.aftersale.dto.ReturnReceiptDTO;
 import com.shiwushop.aftersale.dto.ReturnShipmentDTO;
@@ -8,19 +9,10 @@ import com.shiwushop.aftersale.vo.AfterSaleVO;
 import com.shiwushop.aftersale.vo.AfterSaleSliceVO;
 import com.shiwushop.aftersale.vo.AfterSaleTimelineVO;
 
+import java.util.List;
+
 /** 处理买家的售后申请、退货，以及商家和平台的审核与退款。 */
 public interface AfterSaleService {
-    /** 已锁定并确认归属的零现金订单，取消未发货的剩余商品。 */
-    void cancelUnshippedZeroCash(com.shiwushop.trade.entity.order.Order order,
-                                 java.util.List<com.shiwushop.trade.entity.order.OrderItem> orderItems);
-
-    /** 已锁定的失败团订单同事务登记系统全退责任，返回售后案 ID。 */
-    Long prepareFailedGroupRefund(com.shiwushop.trade.entity.order.Order order,
-                                  java.util.List<com.shiwushop.trade.entity.order.OrderItem> orderItems);
-
-    /** 提交支付事实后，按系统售后案发起可重放的渠道退款。 */
-    void refundFailedGroup(Long caseId);
-
     /** 买家凭幂等键对已购订单项创建售后申请。 */
     AfterSaleVO create(Long buyerId, Long orderId, String requestKey, AfterSaleCreateDTO request);
 
@@ -35,6 +27,12 @@ public interface AfterSaleService {
 
     /** 管理员查看售后申请详情。 */
     AfterSaleVO adminDetail(Long adminId, Long caseId);
+
+    FailedRefundPage failedRefunds(Long adminId, Long beforeCaseId, int size);
+
+    AfterSaleVO reconcileRefund(Long adminId, Long caseId, AdminRefundReconcileDTO request);
+
+    record FailedRefundPage(List<Long> caseIds, boolean hasMore, Long nextBeforeCaseId) {}
 
     /** 商家查看所属店铺售后申请详情。 */
     AfterSaleVO merchantDetail(Long merchantId, Long shopId, Long caseId);

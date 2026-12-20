@@ -18,11 +18,11 @@ public class LocalShiwushopApplication {
         try (var output = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
             String line;
             while ((line = output.readLine()) != null) {
-                if (line.startsWith("SHIWUSHOP_RUNTIME_CONFIG=")) {
-                    runtimeConfig = line.substring("SHIWUSHOP_RUNTIME_CONFIG=".length());
-                } else {
+                if (!line.startsWith("SHIWUSHOP_RUNTIME_CONFIG=")) {
                     System.out.println(line);
+                    continue;
                 }
+                runtimeConfig = line.substring("SHIWUSHOP_RUNTIME_CONFIG=".length());
             }
         }
         int exit = process.waitFor();

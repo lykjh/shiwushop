@@ -20,17 +20,21 @@ public interface AfterSaleCaseMapper extends BaseMapper<AfterSaleCase> {
     @Select("SELECT * FROM after_sale_cases WHERE id=#{id} FOR UPDATE")
     AfterSaleCase selectForUpdate(@Param("id") Long id);
 
-    /** 按订单和游标读取买家侧售后单 ID。 */
-    List<Long> selectBuyerIds(@Param("orderId") Long orderId, @Param("beforeId") Long beforeId,
-                              @Param("limit") int limit);
+    /** 按订单和游标读取买家侧售后单。 */
+    List<AfterSaleCase> selectBuyerPage(@Param("orderId") Long orderId, @Param("beforeId") Long beforeId,
+                                        @Param("limit") int limit);
 
-    /** 按店铺、状态和游标读取商家侧售后单 ID。 */
-    List<Long> selectMerchantIds(@Param("shopId") Long shopId, @Param("beforeId") Long beforeId,
-                                 @Param("status") AfterSaleStatus status, @Param("limit") int limit);
+    /** 按店铺、状态和游标读取商家侧售后单。 */
+    List<AfterSaleCase> selectMerchantPage(@Param("shopId") Long shopId, @Param("beforeId") Long beforeId,
+                                           @Param("status") AfterSaleStatus status, @Param("limit") int limit);
 
     /** 按订单和申请请求键查询已登记的售后单。 */
     @Select("SELECT * FROM after_sale_cases WHERE order_id=#{orderId} AND request_key=#{requestKey}")
     AfterSaleCase selectByRequestKey(@Param("orderId") Long orderId, @Param("requestKey") String requestKey);
+
+    @Select("SELECT id FROM after_sale_cases WHERE order_id=#{orderId} AND case_origin='GROUP_FAILED' "
+            + "ORDER BY id DESC LIMIT 1 FOR UPDATE")
+    Long failedGroupRefund(@Param("orderId") Long orderId);
 
     /** 登记审核人、审核结果及下一状态。 */
     int review(@Param("id") Long id, @Param("next") AfterSaleStatus next,

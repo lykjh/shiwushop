@@ -101,16 +101,34 @@ class CheckoutTests {
             ids.add(item(fixture, sku, 1).getId());
         }
 
+        int before = selectCount();
         long start = System.nanoTime();
         mockMvc.perform(post("/checkouts").with(withMockLogin(fixture.session)).contentType(MediaType.APPLICATION_JSON)
                         .content(body(ids, fixture.address.getId(), "1000.00")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.orders.length()").value(1));
-        System.out.println("C04 100-item checkout elapsed_ms="
+        int reads = selectCount() - before;
+        System.out.println("C04 100-item checkout SELECTs=" + reads + " elapsed_ms="
                 + java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
         assertEquals(100, jdbc.queryForObject("SELECT COUNT(*) FROM order_items item "
                         + "JOIN orders order_head ON order_head.id=item.order_id WHERE order_head.user_id=?",
                 Integer.class, fixture.buyer.getId()));
+        assertEquals(100, jdbc.queryForObject("""
+                SELECT COUNT(DISTINCT i.id) FROM order_items i
+                JOIN orders o ON o.id=i.order_id
+                JOIN inventory_movements m ON m.order_item_id=i.id AND m.sku_id=i.sku_id
+                JOIN skus s ON s.id=i.sku_id
+                WHERE o.user_id=? AND m.reason='ORDER_DEDUCT' AND m.delta=-i.quantity AND s.stock=m.balance_after
+                  AND m.operation_key=CONCAT('CHECKOUT_DEDUCT:',o.id,':',i.sku_id)
+                  AND s.stock=IF(s.id=?,2,0)
+                """, Integer.class, fixture.buyer.getId(), fixture.firstSku.getId()));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM cart_items WHERE user_id=?", Integer.class,
+                fixture.buyer.getId()));
+        assertTrue(reads <= 35, "100 件商品结算 SELECT 次数 " + reads);
+    }
+
+    private int selectCount() {
+        return jdbc.queryForObject("SHOW SESSION STATUS LIKE 'Com_select'", (rs, row) -> rs.getInt(2));
     }
 
     @Test
@@ -133,6 +151,25 @@ class CheckoutTests {
                 .andExpect(status().isMethodNotAllowed());
         mockMvc.perform(post("/cart/items/1/checkout"))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void processingKeyIsCheckedBeforeReadingMissingCartItems() throws Exception {
+        Fixture f = fixture();
+        String key = UUID.randomUUID().toString();
+        long removed = item(f, f.firstSku, 1).getId();
+        cartItemMapper.deleteById(removed);
+        String content = "CART|[" + removed + "]|" + f.address.getId() + "|10";
+        jdbc.update("""
+                INSERT INTO checkout_requests (user_id,idempotency_key,request_hash,status)
+                VALUES (?,?,UNHEX(SHA2(?,256)),'PROCESSING')
+                """, f.buyer.getId(), key, content);
+        mockMvc.perform(post("/checkouts").with(withMockLogin(f.session)).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(List.of(removed), f.address.getId(), "10.00", key)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("结算正在处理"));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM orders WHERE user_id=?", Integer.class,
+                f.buyer.getId()));
     }
 
     @Test
@@ -175,9 +212,6 @@ class CheckoutTests {
                 Integer.class, f.firstSku.getId(), f.secondSku.getId(), f.thirdSku.getId()));
         assertNotNull(jdbc.queryForObject("SELECT last_used_at FROM addresses WHERE id = ?",
                 java.time.LocalDateTime.class, f.address.getId()));
-        assertEquals(3, jdbc.queryForObject(
-                "SELECT COUNT(*) FROM outbox_events WHERE event_type = 'SEARCH_PRODUCT_REFRESH' AND aggregate_id IN (?, ?, ?)",
-                Integer.class, f.firstSku.getProductId(), f.secondSku.getProductId(), f.thirdSku.getProductId()));
         assertEquals(2, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM checkout_request_orders WHERE checkout_request_id = (SELECT id FROM checkout_requests WHERE user_id = ? AND idempotency_key = ?)",
                 Integer.class, f.buyer.getId(), key));
@@ -193,9 +227,6 @@ class CheckoutTests {
                 .andExpect(status().isOk()).andReturn();
         assertEquals(firstOrderId, om.readTree(retry.getResponse().getContentAsString())
                 .path("data").path("orders").get(0).path("id").asLong());
-        assertEquals(3, jdbc.queryForObject(
-                "SELECT COUNT(*) FROM outbox_events WHERE event_type = 'SEARCH_PRODUCT_REFRESH' AND aggregate_id IN (?, ?, ?)",
-                Integer.class, f.firstSku.getProductId(), f.secondSku.getProductId(), f.thirdSku.getProductId()));
         mockMvc.perform(post("/checkouts").with(withMockLogin(f.session)).contentType(MediaType.APPLICATION_JSON)
                         .content(body(List.of(first.getId()), f.address.getId(), "10.00", key)))
                 .andExpect(status().isConflict());
@@ -229,9 +260,6 @@ class CheckoutTests {
         assertNotNull(cartItemMapper.selectById(second.getId()));
         assertNull(jdbc.queryForObject("SELECT last_used_at FROM addresses WHERE id = ?",
                 java.time.LocalDateTime.class, f.address.getId()));
-        assertEquals(0, jdbc.queryForObject(
-                "SELECT COUNT(*) FROM outbox_events WHERE event_type = 'SEARCH_PRODUCT_REFRESH' AND aggregate_id IN (?, ?)",
-                Integer.class, f.firstSku.getProductId(), f.secondSku.getProductId()));
     }
 
     @Test
@@ -276,18 +304,12 @@ class CheckoutTests {
         assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM inventory_movements WHERE sku_id = ? AND reason = 'ORDER_DEDUCT'",
                 Integer.class, f.firstSku.getId()));
-        assertEquals(1, jdbc.queryForObject(
-                "SELECT COUNT(*) FROM outbox_events WHERE event_type = 'SEARCH_PRODUCT_REFRESH' AND aggregate_id = ?",
-                Integer.class, f.firstSku.getProductId()));
         MvcResult retry = mockMvc.perform(post("/checkouts/direct").with(withMockLogin(f.session))
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk()).andReturn();
         assertEquals(orderId, om.readTree(retry.getResponse().getContentAsString())
                 .path("data").path("orders").get(0).path("id").asLong());
         assertEquals(1, skuMapper.selectById(f.firstSku.getId()).getStock());
-        assertEquals(1, jdbc.queryForObject(
-                "SELECT COUNT(*) FROM outbox_events WHERE event_type = 'SEARCH_PRODUCT_REFRESH' AND aggregate_id = ?",
-                Integer.class, f.firstSku.getProductId()));
     }
 
     @Test
@@ -305,9 +327,6 @@ class CheckoutTests {
         mockMvc.perform(post("/checkouts").with(withMockLogin(f.session)).contentType(MediaType.APPLICATION_JSON)
                         .content(body(List.of(first.getId(), second.getId()), f.address.getId(), "20.00")))
                 .andExpect(status().isOk());
-        assertEquals(1, jdbc.queryForObject(
-                "SELECT COUNT(*) FROM outbox_events WHERE event_type = 'SEARCH_PRODUCT_REFRESH' AND aggregate_id = ?",
-                Integer.class, f.firstSku.getProductId()));
     }
 
     @Test

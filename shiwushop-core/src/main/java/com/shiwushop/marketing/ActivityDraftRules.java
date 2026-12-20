@@ -23,15 +23,22 @@ public final class ActivityDraftRules {
             invalid("结束时间必须晚于开始时间（毫秒精度）");
         if (new HashSet<>(draft.eligibleLevelCodes()).size() != draft.eligibleLevelCodes().size())
             invalid("适用等级不能重复");
-        var identities = new HashSet<String>();
+        var primary = new HashSet<Long>();
+        var gifts = new HashSet<Long>();
         for (var scope : draft.scopes()) {
-            if (!identities.add(scope.skuId() + ":" + scope.scopeRole()))
+            var group = "GIFT".equals(scope.scopeRole()) ? gifts : primary;
+            if (!group.add(scope.skuId()))
                 invalid("商品范围不能重复");
             validateScope(draft.type(), scope);
         }
-        if (draft.scopes().stream()
-                .noneMatch(s -> (draft.type().equals("POINTS") ? "REDEEM" : "SALE").equals(s.scopeRole())))
+        if (primary.isEmpty())
             invalid("活动缺少主商品范围");
+        validateTiers(draft, gifts);
+        validateCoupon(draft);
+        validateBudgets(draft.budgetProposals());
+    }
+
+    private static void validateTiers(ActivityDraft draft, Set<Long> gifts) {
         boolean tiered = Set.of("FULL_REDUCTION", "FULL_GIFT").contains(draft.type());
         if (tiered == draft.tiers().isEmpty())
             invalid("只有满减或满赠应配置非空阶梯");
@@ -39,47 +46,44 @@ public final class ActivityDraftRules {
         for (var tier : draft.tiers()) {
             if (!thresholds.add(tier.thresholdAmount().stripTrailingZeros()))
                 invalid("阶梯门槛不能重复");
-            if (draft.type().equals("FULL_REDUCTION")) {
-                if (tier.reductionAmount() == null || tier.giftSkuId() != null || tier.giftQuantity() != null
-                        || tier.reductionAmount().compareTo(tier.thresholdAmount()) > 0)
-                    invalid("满减阶梯只接受不超过门槛的减额");
-            } else {
-                if (tier.reductionAmount() != null || tier.giftSkuId() == null || tier.giftQuantity() == null
-                        || draft.scopes().stream()
-                        .noneMatch(s -> s.skuId().equals(tier.giftSkuId()) && s.scopeRole().equals("GIFT")))
-                    invalid("满赠阶梯必须引用本活动赠品范围");
-            }
+            if (draft.type().equals("FULL_REDUCTION") && (tier.reductionAmount() == null
+                    || tier.giftSkuId() != null || tier.giftQuantity() != null
+                    || tier.reductionAmount().compareTo(tier.thresholdAmount()) > 0))
+                invalid("满减阶梯只接受不超过门槛的减额");
+            if (draft.type().equals("FULL_GIFT") && (tier.reductionAmount() != null
+                    || tier.giftQuantity() == null || !gifts.contains(tier.giftSkuId())))
+                invalid("满赠阶梯必须引用本活动赠品范围");
         }
-        if (draft.type().equals("COUPON") != (draft.couponRule() != null))
+    }
+
+    private static void validateCoupon(ActivityDraft draft) {
+        var rule = draft.couponRule();
+        if (draft.type().equals("COUPON") != (rule != null))
             invalid("仅券活动必须配置券规则");
-        if (draft.couponRule() != null) {
-            var rule = draft.couponRule();
-            if (rule.thresholdAmount().compareTo(rule.faceAmount()) < 0)
-                invalid("券门槛不能小于面额");
-            if (time(rule.claimEndAt()).isAfter(time(draft.endAt())))
-                invalid("领券截止不能晚于活动结束");
-            if (!time(rule.claimEndAt()).isAfter(time(draft.startAt())))
-                invalid("领券截止必须晚于活动开始");
-            if (rule.grantMode().equals("MEMBERSHIP")) {
-                if (rule.memberLevelCode() == null || rule.memberLevelCode().equals("ORDINARY") ||
-                        rule.validityDays() != 30)
-                    invalid("月券必须指定有权益等级并保持30天有效期");
-            } else if (rule.memberLevelCode() != null)
-                invalid("非月券不能指定月权益等级");
-        }
+        if (rule == null)
+            return;
+        if (rule.thresholdAmount().compareTo(rule.faceAmount()) < 0)
+            invalid("券门槛不能小于面额");
+        if (time(rule.claimEndAt()).isAfter(time(draft.endAt())))
+            invalid("领券截止不能晚于活动结束");
+        if (!time(rule.claimEndAt()).isAfter(time(draft.startAt())))
+            invalid("领券截止必须晚于活动开始");
+        if (rule.grantMode().equals("MEMBERSHIP")) {
+            if (rule.memberLevelCode() == null || rule.memberLevelCode().equals("ORDINARY") || rule.validityDays() != 30)
+                invalid("月券必须指定有权益等级并保持30天有效期");
+        } else if (rule.memberLevelCode() != null)
+            invalid("非月券不能指定月权益等级");
+    }
+
+    private static void validateBudgets(List<BudgetProposal> proposals) {
         var parties = new HashSet<Long>();
-        for (var budget : draft.budgetProposals()) {
-            long party;
-            if (budget.party().equals("PLATFORM")) {
-                if (budget.shopId() != null || budget.platformShareBp() != null)
-                    invalid("平台预算不指定店铺或分摊比例");
-                party = 0;
-            } else {
-                if (budget.shopId() == null || budget.platformShareBp() == null)
-                    invalid("商家预算必须指定店铺和平台比例");
-                party = budget.shopId();
-            }
-            if (!parties.add(party))
+        for (var budget : proposals) {
+            boolean platform = budget.party().equals("PLATFORM");
+            if (platform && (budget.shopId() != null || budget.platformShareBp() != null))
+                invalid("平台预算不指定店铺或分摊比例");
+            if (!platform && (budget.shopId() == null || budget.platformShareBp() == null))
+                invalid("商家预算必须指定店铺和平台比例");
+            if (!parties.add(budget.shopId()))
                 invalid("同一承担方不能重复配置预算");
         }
     }

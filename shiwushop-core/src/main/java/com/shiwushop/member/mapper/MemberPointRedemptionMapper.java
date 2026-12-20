@@ -30,11 +30,18 @@ public interface MemberPointRedemptionMapper {
     /**
      * @param id 积分兑换 ID
      * @param lotId 会员积分来源批次 ID
+     * @param debtId 产生该抵扣的欠额分配 ID
      * @param units 账本中记录的积分最小单位数
      * @param repaidUnits 已归还的积分最小单位数
      * @param reversedUnits 已冲回的积分最小单位数
      */
-    record DebtOffset(Long id, Long lotId, long units, long repaidUnits, long reversedUnits) {
+    record DebtOffset(Long id, Long lotId, Long debtId, long units, long repaidUnits, long reversedUnits) {
+        public long available() {
+            return units - repaidUnits - reversedUnits;
+        }
+    }
+
+    record Allocation(long lotId, Long originalId, String kind, int ordinal, long units) {
     }
 
     /** 按积分流水来源键读取原消费分摊及已返还量。 */
@@ -58,8 +65,7 @@ public interface MemberPointRedemptionMapper {
             """)
     List<SpendAllocation> lotSpends(long lotId);
 
-    /** 查询指定消费分摊产生的积分欠额及已抵扣量。 */
-    @Select("""
+    String DEBTS = """
             SELECT d.id,d.lot_id,d.original_allocation_id original_id,d.units,
               COALESCE((SELECT SUM(o.units) FROM member_point_allocations o
                 WHERE o.original_allocation_id=d.id AND o.allocation_kind='DEBT_OFFSET'),0)
@@ -69,63 +75,82 @@ public interface MemberPointRedemptionMapper {
                   AND r.allocation_kind='REVERSE'),0) offset_units,
               COALESCE((SELECT SUM(r.units) FROM member_point_allocations r
                 WHERE r.original_allocation_id=d.id AND r.allocation_kind='DEBT_REPAY'),0) repaid_units
-            FROM member_point_allocations d WHERE d.original_allocation_id=#{spendId}
-              AND d.allocation_kind='DEBT_CREATE' ORDER BY d.id
-            """)
-    List<DebtSource> debtSources(long spendId);
+            FROM member_point_allocations d
+            """;
 
-    /** 查询用户账户中的积分欠额及相关抵扣数据。 */
-    @Select("""
-            SELECT d.id,d.lot_id,d.original_allocation_id original_id,d.units,
-              COALESCE((SELECT SUM(o.units) FROM member_point_allocations o
-                WHERE o.original_allocation_id=d.id AND o.allocation_kind='DEBT_OFFSET'),0)
-              - COALESCE((SELECT SUM(r.units) FROM member_point_allocations r
-                JOIN member_point_allocations o ON o.id=r.original_allocation_id
-                WHERE o.original_allocation_id=d.id AND o.allocation_kind='DEBT_OFFSET'
-                  AND r.allocation_kind='REVERSE'),0) offset_units,
-              COALESCE((SELECT SUM(r.units) FROM member_point_allocations r
-                WHERE r.original_allocation_id=d.id AND r.allocation_kind='DEBT_REPAY'),0) repaid_units
-            FROM member_point_allocations d JOIN member_point_entries e ON e.id=d.entry_id
+    /** 只读取这批原消费对应的欠额，保留分配 ID 顺序。 */
+    @Select("<script>" + DEBTS + """
+            WHERE d.allocation_kind='DEBT_CREATE' AND d.original_allocation_id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            ORDER BY d.id
+            </script>
+            """)
+    List<DebtSource> debtSources(@Param("ids") List<Long> spendIds);
+
+    @Select(DEBTS + """
+            JOIN member_point_entries e ON e.id=d.entry_id
             WHERE e.user_id=#{userId} AND d.allocation_kind='DEBT_CREATE' ORDER BY d.id
             """)
     List<DebtSource> accountDebts(long userId);
 
-    /** 读取指定欠额的抵扣分摊及已返还量。 */
-    @Select("""
-            SELECT o.id,o.lot_id,o.units,
+    String OFFSETS = """
+            SELECT o.id,o.lot_id,o.original_allocation_id debt_id,o.units,
               COALESCE((SELECT SUM(r.units) FROM member_point_allocations r
                 WHERE r.original_allocation_id=o.id AND r.allocation_kind='DEBT_REPAY'),0) repaid_units,
               COALESCE((SELECT SUM(r.units) FROM member_point_allocations r
                 WHERE r.original_allocation_id=o.id AND r.allocation_kind='REVERSE'),0) reversed_units
-            FROM member_point_allocations o WHERE o.original_allocation_id=#{debtId}
-              AND o.allocation_kind='DEBT_OFFSET' ORDER BY o.id
-            """)
-    List<DebtOffset> debtOffsets(long debtId);
+            FROM member_point_allocations o
+            """;
 
-    /** 读取指定批次产生的欠额抵扣及已返还量。 */
-    @Select("""
-            SELECT o.id,o.lot_id,o.units,
-              COALESCE((SELECT SUM(r.units) FROM member_point_allocations r
-                WHERE r.original_allocation_id=o.id AND r.allocation_kind='DEBT_REPAY'),0) repaid_units,
-              COALESCE((SELECT SUM(r.units) FROM member_point_allocations r
-                WHERE r.original_allocation_id=o.id AND r.allocation_kind='REVERSE'),0) reversed_units
-            FROM member_point_allocations o WHERE o.lot_id=#{lotId}
+    @Select("<script>" + OFFSETS + """
+            WHERE o.allocation_kind='DEBT_OFFSET' AND o.original_allocation_id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            ORDER BY o.id
+            </script>
+            """)
+    List<DebtOffset> debtOffsets(@Param("ids") List<Long> debtIds);
+
+    @Select(OFFSETS + """
+            WHERE o.lot_id=#{lotId}
               AND o.allocation_kind='DEBT_OFFSET' AND o.original_allocation_id IS NOT NULL ORDER BY o.id
             """)
     List<DebtOffset> lotDebtOffsets(long lotId);
 
-    /** 按 ID 加锁读取积分批次。 */
-    @Select("SELECT * FROM member_point_lots WHERE id=#{id} FOR UPDATE")
-    MemberPointLot lockLot(long id);
-
-    /** 保存积分分摊及其引用的原分摊、序号和数量。 */
-    @Insert("""
-            INSERT INTO member_point_allocations(entry_id,lot_id,original_allocation_id,allocation_kind,allocation_ordinal,units)
-            VALUES(#{entryId},#{lotId},#{originalId},#{kind},#{ordinal},#{units})
+    @Select("""
+            <script>
+            SELECT * FROM member_point_lots WHERE user_id=#{userId} AND id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            ORDER BY id FOR UPDATE
+            </script>
             """)
-    void allocateLinked(@Param("entryId") long entryId, @Param("lotId") long lotId,
-                        @Param("originalId") long originalId, @Param("kind") String kind,
-                        @Param("ordinal") int ordinal, @Param("units") long units);
+    List<MemberPointLot> lockLots(@Param("userId") long userId, @Param("ids") List<Long> ids);
+
+    /** 仅写回同一账户下已加锁的积分批次，不改变发行量、冻结量或有效期。 */
+    @Update("""
+            <script>
+            UPDATE member_point_lots l JOIN (
+              <foreach collection="lots" item="lot" separator=" UNION ALL ">
+                SELECT #{lot.id} id, #{lot.availableUnits} available_units, #{lot.spentUnits} spent_units,
+                       #{lot.reversedUnits} reversed_units, #{lot.expiredUnits} expired_units,
+                       #{lot.debtOffsetUnits} debt_offset_units, #{lot.status} status
+              </foreach>
+            ) v ON v.id=l.id SET l.available_units=v.available_units, l.spent_units=v.spent_units,
+              l.reversed_units=v.reversed_units, l.expired_units=v.expired_units,
+              l.debt_offset_units=v.debt_offset_units, l.status=v.status
+            WHERE l.user_id=#{userId}
+            </script>
+            """)
+    int updateLots(@Param("userId") long userId, @Param("lots") List<MemberPointLot> lots);
+
+    @Insert("""
+            <script>
+            INSERT INTO member_point_allocations(entry_id,lot_id,original_allocation_id,allocation_kind,allocation_ordinal,units)
+            VALUES <foreach collection="rows" item="r" separator=",">
+              (#{entryId},#{r.lotId},#{r.originalId},#{r.kind},#{r.ordinal},#{r.units})
+            </foreach>
+            </script>
+            """)
+    int insertAllocations(@Param("entryId") long entryId, @Param("rows") List<Allocation> rows);
 
     /** 汇总指定积分流水已登记的返还量。 */
     @Select("""

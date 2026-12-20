@@ -8,6 +8,7 @@ import com.shiwushop.product.service.PublicProductService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -22,6 +23,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.mock;
@@ -54,6 +58,26 @@ class PublicProductCacheTests {
             verify(products, times(1)).publicList(query);
             Thread.sleep(1200);
             assertEquals(changed, cache.list(query));
+            verify(products, times(2)).publicList(query);
+        } finally {
+            redis.delete(key);
+        }
+    }
+
+    @Test
+    void failedDatabaseReadReleasesTheLeaseAndDoesNotRetryTheQuery() {
+        String key = "shiwushop:public:products:v3:{home}:page";
+        String lock = "shiwushop:public:products:v3:{home}:lock";
+        PublicProductQuery query = new PublicProductQuery(null, null, null, null, null, 20, null);
+        var failure = new DataAccessResourceFailureException("database temporarily unavailable");
+        when(products.publicList(query)).thenThrow(failure).thenReturn(page(9L));
+        try {
+            redis.delete(key);
+            assertSame(failure, assertThrows(DataAccessResourceFailureException.class, () -> cache.list(query)));
+            verify(products).publicList(query);
+            assertFalse(redis.hasKey(lock));
+            assertFalse(redis.hasKey(key));
+            assertEquals(page(9L), cache.list(query));
             verify(products, times(2)).publicList(query);
         } finally {
             redis.delete(key);

@@ -1,6 +1,10 @@
 package com.shiwushop.integration.component.product;
 
 import com.shiwushop.support.TestRegistration;
+import com.shiwushop.common.BusinessException;
+import com.shiwushop.product.dto.sku.MerchantSkuCreateDTO;
+import com.shiwushop.product.dto.sku.MerchantSkuUpdateDTO;
+import com.shiwushop.product.service.ProductService;
 
 import com.shiwushop.product.entity.status.ProductStatus;
 
@@ -38,6 +42,9 @@ import java.util.UUID;
 
 import static com.shiwushop.support.MockLogin.withMockLogin;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -67,6 +74,9 @@ class MerchantProductOptionsTests {
     private ProductOptionValueMapper valueMapper;
     @Autowired
     private SkuMapper skuMapper;
+
+    @Autowired
+    private ProductService products;
 
     private final ObjectMapper om = new ObjectMapper();
 
@@ -162,6 +172,81 @@ class MerchantProductOptionsTests {
         assertEquals("旧规格", optionMapper.selectById(existing.getId()).getName());
     }
 
+    @Test
+    void merchantPageLoadsBrandInThePageQuery() {
+        Long owner = user("MERCHANT");
+        Shop shop = shop(owner);
+        for (int i = 0; i < 19; i++)
+            product(shop);
+        Product newest = product(shop);
+        String brand = "青橙" + shop.getId();
+        jdbcTemplate.update("INSERT INTO brands(name,enabled) VALUES (?,1)", brand);
+        Long brandId = jdbcTemplate.queryForObject("SELECT id FROM brands WHERE name=?", Long.class, brand);
+        productMapper.insertBrand(newest.getId(), brandId);
+
+        int before = selectCount();
+        var page = products.listMerchantProducts(owner, shop.getId(), 1, 20);
+        int reads = selectCount() - before;
+        assertEquals(20, page.getTotal());
+        assertEquals(20, page.getItems().size());
+        assertEquals(newest.getId(), page.getItems().getFirst().getId());
+        assertEquals(brandId, page.getItems().getFirst().getBrandId());
+        assertNull(page.getItems().getLast().getBrandId());
+        System.out.printf("SQL merchant product page 20 products=%d%n", reads);
+        assertTrue(reads > 0 && reads <= 4, "商家商品页 SELECT 次数 " + reads);
+    }
+
+    private int selectCount() {
+        return jdbcTemplate.queryForObject("SHOW SESSION STATUS LIKE 'Com_select'", (rs, row) -> rs.getInt(2));
+    }
+
+    @Test
+    void twelveSkuCombinationsHaveIndependentStockPriceAndRevision() {
+        Long owner = user("MERCHANT");
+        Product product = product(shop(owner));
+        Long id = product.getId();
+        ProductOption color = option(product, "颜色", 1);
+        ProductOption capacity = option(product, "存储", 2);
+        ProductOption kit = option(product, "套装", 3);
+        var colors = List.of(value(color, "白", 1), value(color, "黑", 2));
+        var sizes = List.of(value(capacity, "128G", 1), value(capacity, "256G", 2), value(capacity, "512G", 3));
+        var kits = List.of(value(kit, "单机", 1), value(kit, "充电套装", 2));
+        var create = new MerchantSkuCreateDTO();
+        Long sku = null;
+        for (int i = 0; i < 12; i++) {
+            Long c = colors.get(i / 6);
+            Long size = sizes.get(i / 2 % 3);
+            Long bundle = kits.get(i % 2);
+            create.setOptionValueIds(List.of(bundle, c, size));
+            create.setPrice(BigDecimal.valueOf(1999 + i * 100));
+            create.setStock(i + 1);
+            var created = products.createMerchantSku(owner, id, create);
+            assertEquals(List.of(c, size, bundle), created.getOptionValueIds());
+            sku = created.getId();
+        }
+        var detail = products.merchantDetail(owner, id);
+        assertEquals(12, detail.getSkus().size());
+        assertEquals(12, detail.getSkus().stream().map(row -> row.getPrice()).distinct().count());
+
+        products.updateSkuStock(owner, id, sku, 12);
+        products.updateSkuStock(owner, id, sku, 16);
+        var edit = new MerchantSkuUpdateDTO();
+        edit.setPrice(new BigDecimal("3099.00"));
+        edit.setStock(11);
+        products.updateMerchantSku(owner, id, sku, edit);
+        assertEquals(detail.getRevision(), productMapper.selectById(id).getRevision());
+        edit.setPrice(new BigDecimal("3199.00"));
+        products.updateMerchantSku(owner, id, sku, edit);
+        assertEquals(detail.getRevision() + 1, productMapper.selectById(id).getRevision());
+        assertEquals(11, skuMapper.selectById(sku).getStock());
+        assertEquals(List.of(4, -5), jdbcTemplate.queryForList("""
+                SELECT delta FROM inventory_movements WHERE sku_id=? AND reason='MERCHANT_ADJUST' ORDER BY id
+                """, Integer.class, sku));
+
+        create.setOptionValueIds(List.of(colors.getLast(), sizes.getLast(), kits.getLast()));
+        assertEquals(409, assertThrows(BusinessException.class, () -> products.createMerchantSku(owner, id, create)).getCode());
+    }
+
     private String oneOption(String name, List<String> values) {
         return om.writeValueAsString(Map.of("options", List.of(
                 Map.of("name", name, "values", values))));
@@ -223,11 +308,12 @@ class MerchantProductOptionsTests {
         return option;
     }
 
-    private void value(ProductOption option, String name, int sortOrder) {
+    private Long value(ProductOption option, String name, int sortOrder) {
         ProductOptionValue value = new ProductOptionValue();
         value.setOptionId(option.getId());
         value.setValueName(name);
         value.setSortOrder(sortOrder);
         valueMapper.insert(value);
+        return value.getId();
     }
 }

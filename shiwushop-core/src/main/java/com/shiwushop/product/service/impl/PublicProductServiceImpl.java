@@ -31,6 +31,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDate;
 import java.util.*;
 
 /** 公开列表和详情只读；商家商品变更保留在 ProductServiceImpl。 */
@@ -53,6 +55,7 @@ public class PublicProductServiceImpl implements PublicProductService {
     private final ProductOptionReader optionReader;
     /** 保存商品详情页展示的参数名称、取值和顺序。 */
     private final ProductDisplayAttributeMapper displayAttributes;
+    private final Clock businessClock;
 
     /**
      * 校验公开筛选条件，多读一行判断是否还有下一页，再按商品 ID 返回游标。
@@ -61,16 +64,12 @@ public class PublicProductServiceImpl implements PublicProductService {
     @Override
     public PublicProductPageVO publicList(PublicProductQuery query) {
         validatePublicFilters(query);
-        List<PublicProductRow> rows = selectPublicRows(query, query.size() + 1);
+        List<PublicProductRow> rows = productMapper.selectPublicPage(query.categoryId(), query.brandId(),
+                query.shopId(), query.minPrice(), query.maxPrice(), query.afterId(), query.size() + 1);
         boolean hasMore = rows.size() > query.size();
         List<PublicProductVO> items = rows.subList(0, Math.min(query.size(), rows.size()))
                 .stream()
-                .map(row -> new PublicProductVO(
-                        row.getId(), row.getName(), row.getCoverMediaId(),
-                        row.getBrandId() == null ? null
-                                : new PublicProductVO.Brand(row.getBrandId(), row.getBrandName()),
-                        new PublicProductVO.Shop(row.getShopId(), row.getShopName()),
-                        row.getStartingPrice(), row.getSoldCount(), Boolean.TRUE.equals(row.getSoldOut())))
+                .map(PublicProductVO::from)
                 .toList();
         return new PublicProductPageVO(items, query.size(), hasMore,
                 hasMore ? items.getLast().id() : null);
@@ -97,58 +96,30 @@ public class PublicProductServiceImpl implements PublicProductService {
         }
     }
 
-    /** 确认筛选分类 ID 为正数，且分类及其祖先对外可见。 */
     private void validatePublicCategory(Long categoryId) {
-        if (categoryId != null) {
-            if (categoryId <= 0) {
-                throw new BusinessException(400, "分类ID必须大于0");
-            }
-            categoryService.detail(categoryId);
-        }
+        if (categoryId == null)
+            return;
+        if (categoryId <= 0)
+            throw new BusinessException(400, "分类ID必须大于0");
+        categoryService.detail(categoryId);
     }
 
-    /** 确认可选品牌筛选参数为正数且品牌存在。 */
     private void validatePublicBrand(Long brandId) {
-        if (brandId != null) {
-            if (brandId <= 0) {
-                throw new BusinessException(400, "品牌ID必须大于0");
-            }
-            if (brandMapper.selectById(brandId) == null) {
-                throw new BusinessException(404, "品牌不存在");
-            }
-        }
+        if (brandId == null)
+            return;
+        if (brandId <= 0)
+            throw new BusinessException(400, "品牌ID必须大于0");
+        if (brandMapper.selectById(brandId) == null)
+            throw new BusinessException(404, "品牌不存在");
     }
 
-    /** 确认可选店铺筛选参数为正数且店铺存在。 */
     private void validatePublicShop(Long shopId) {
-        if (shopId != null) {
-            if (shopId <= 0) {
-                throw new BusinessException(400, "店铺ID必须大于0");
-            }
-            if (shopService.findById(shopId) == null) {
-                throw new BusinessException(404, "店铺不存在");
-            }
-        }
-    }
-
-    /** 根据店铺、分类或品牌筛选选择专用 SQL，减少通用查询扫描无关商品。 */
-    private List<PublicProductRow> selectPublicRows(PublicProductQuery query, int limit) {
-        if (query.shopId() != null) {
-            return productMapper.selectPublicShopPage(query.categoryId(), query.brandId(), query.shopId(),
-                    query.minPrice(), query.maxPrice(), query.afterId(), limit);
-        }
-        if (query.categoryId() != null) {
-            return productMapper.selectPublicFilteredPage(query.categoryId(), query.brandId(), query.shopId(),
-                    query.minPrice(), query.maxPrice(),
-                    query.afterId(), limit);
-        }
-        if (query.brandId() != null) {
-            return productMapper.selectPublicBrandPage(null, query.brandId(), null,
-                    query.minPrice(), query.maxPrice(),
-                    query.afterId(), limit);
-        }
-        return productMapper.selectPublicPage(null, null, null,
-                query.minPrice(), query.maxPrice(), query.afterId(), limit);
+        if (shopId == null)
+            return;
+        if (shopId <= 0)
+            throw new BusinessException(400, "店铺ID必须大于0");
+        if (shopService.findById(shopId) == null)
+            throw new BusinessException(404, "店铺不存在");
     }
 
     /**
@@ -168,7 +139,7 @@ public class PublicProductServiceImpl implements PublicProductService {
         }
 
         Shop shop = shopService.findById(product.getShopId());
-        if (shop == null || !shop.isTradingEnabled()) {
+        if (shop == null || !shop.isTradingEnabled(LocalDate.now(businessClock))) {
             throw new BusinessException(404, "店铺不存在");
         }
 

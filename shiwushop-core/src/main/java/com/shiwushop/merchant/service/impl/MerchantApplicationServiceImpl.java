@@ -1,10 +1,10 @@
 package com.shiwushop.merchant.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.shiwushop.common.BusinessException;
 import com.shiwushop.common.logging.BusinessEventLog;
 import com.shiwushop.common.media.MediaAssetAccess;
-import com.shiwushop.common.outbox.OutboxEventMapper;
 import com.shiwushop.merchant.dto.application.MerchantApplicationDecisionDTO;
 import com.shiwushop.merchant.dto.application.MerchantApplicationSaveDTO;
 import com.shiwushop.merchant.entity.application.MerchantApplication;
@@ -21,14 +21,19 @@ import com.shiwushop.user.service.AccountAccess;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
+
+import static java.util.stream.Collectors.groupingBy;
 
 @Service
 @RequiredArgsConstructor
@@ -49,15 +54,12 @@ public class MerchantApplicationServiceImpl implements MerchantApplicationServic
     private final AccountAccess accounts;
     /** 校验媒体的所有者、用途和可引用状态。 */
     private final MediaAssetAccess media;
-    /** 保存物流与搜索的待投递事件、认领租约和处理进度。 */
-    private final OutboxEventMapper outbox;
 
     /** 创建一店一申请；资质图片须由申请人以私有用途上传。 */
     @Override
     @Transactional
     public MerchantApplicationVO create(Long applicantId, MerchantApplicationSaveDTO request) {
         accounts.requireActive(applicantId);
-        validateBusinessType(request.businessType());
         validateDocuments(request.businessType(), request.documents());
         MerchantApplication application = new MerchantApplication();
         application.setApplicantUserId(applicantId);
@@ -66,8 +68,7 @@ public class MerchantApplicationServiceImpl implements MerchantApplicationServic
         application.setStatus("DRAFT");
         application.setVersion(1L);
         applications.insert(application);
-        saveDocuments(application, request.documents());
-        return view(application);
+        return view(application, saveDocuments(application, request.documents()));
     }
 
     /** 草稿原位修改；驳回后开启新版本，旧审核版本与证照引用保持不变。 */
@@ -77,12 +78,10 @@ public class MerchantApplicationServiceImpl implements MerchantApplicationServic
         MerchantApplication application = ownedForUpdate(applicantId, id);
         if (!Set.of("DRAFT", "REJECTED", "APPROVED", "WITHDRAWN").contains(application.getStatus()))
             throw new BusinessException(409, "当前申请不可修改");
-        validateBusinessType(request.businessType());
         validateDocuments(request.businessType(), request.documents());
         if (!"DRAFT".equals(application.getStatus())) {
             application.setVersion(application.getVersion() + 1);
             application.setStatus("DRAFT");
-            application.setRejectReason(null);
         } else {
             documents.delete(new LambdaQueryWrapper<MerchantApplicationDocument>()
                     .eq(MerchantApplicationDocument::getApplicationId, id)
@@ -90,26 +89,30 @@ public class MerchantApplicationServiceImpl implements MerchantApplicationServic
         }
         application.setShopName(request.shopName().strip());
         application.setBusinessType(request.businessType());
+        application.setRejectReason(null);
+        application.setSubmittedAt(null);
+        application.setReviewedByUserId(null);
+        application.setReviewedAt(null);
         applications.updateById(application);
-        saveDocuments(application, request.documents());
-        return view(application);
+        return view(application, saveDocuments(application, request.documents()));
     }
 
     /** 提交冻结当前证照版本；同一待审版本重复提交只返回原状态。 */
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public MerchantApplicationVO submit(Long applicantId, Long id) {
         MerchantApplication application = ownedForUpdate(applicantId, id);
         if ("SUBMITTED".equals(application.getStatus()))
             return view(application);
         if (!"DRAFT".equals(application.getStatus()))
             throw new BusinessException(409, "当前申请不可提交");
-        validateStoredDocuments(application);
+        var current = storedDocuments(application);
+        validateStoredDocuments(application, current);
         application.setStatus("SUBMITTED");
         application.setSubmittedAt(LocalDateTime.now(BUSINESS_ZONE));
         applications.updateById(application);
         BusinessEventLog.committed("merchant", "application_submitted", "application", id);
-        return view(application);
+        return view(application, current);
     }
 
     /** 申请人撤回资质后即刻禁止新经营，原订单仍使用成交快照。 */
@@ -122,13 +125,10 @@ public class MerchantApplicationServiceImpl implements MerchantApplicationServic
         if (!Set.of("DRAFT", "REJECTED", "APPROVED").contains(application.getStatus()))
             throw new BusinessException(409, "待审核申请不能撤回");
         if (application.getShopId() != null) {
-            Shop shop = shops.selectById(application.getShopId());
-            shops.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Shop>()
-                    .eq(Shop::getId, shop.getId())
+            shops.update(null, new LambdaUpdateWrapper<Shop>()
+                    .eq(Shop::getId, application.getShopId())
                     .set(Shop::getQualificationRevoked, 1)
                     .set(Shop::getEnabled, 0));
-            if (outbox.insertSearchShopRefresh(shop.getId()) != 1)
-                throw new IllegalStateException("店铺搜索事件写入失败");
         }
         application.setStatus("WITHDRAWN");
         applications.updateById(application);
@@ -137,6 +137,7 @@ public class MerchantApplicationServiceImpl implements MerchantApplicationServic
     }
 
     @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public MerchantApplicationVO mine(Long applicantId, Long id) {
         MerchantApplication application = applications.selectById(id);
         if (application == null || !applicantId.equals(application.getApplicantUserId()))
@@ -147,7 +148,7 @@ public class MerchantApplicationServiceImpl implements MerchantApplicationServic
 
     /** 审核在申请行锁下按版本只发生一次；批准时店铺、角色、审核行同事务提交。 */
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public MerchantApplicationVO decide(Long reviewerId, Long id, MerchantApplicationDecisionDTO request) {
         accounts.requireAdmin(reviewerId);
         MerchantApplication beforeLock = applications.selectById(id);
@@ -159,7 +160,7 @@ public class MerchantApplicationServiceImpl implements MerchantApplicationServic
         MerchantApplication application = applications.selectForUpdate(id);
         if (application == null)
             throw new BusinessException(404, "申请不存在");
-        if (!java.util.Objects.equals(beforeLock.getShopId(), application.getShopId()))
+        if (!Objects.equals(beforeLock.getShopId(), application.getShopId()))
             throw new BusinessException(409, "店铺归属已变化");
         if (!request.version().equals(application.getVersion()))
             throw new BusinessException(409, "申请版本已变化");
@@ -176,41 +177,9 @@ public class MerchantApplicationServiceImpl implements MerchantApplicationServic
             throw new BusinessException(409, "申请未提交");
         if (!request.approved() && (request.reason() == null || request.reason().isBlank()))
             throw new BusinessException(400, "驳回原因不能为空");
-        if (request.approved()) {
-            validateStoredDocuments(application);
-            accounts.requireShopOwner(application.getApplicantUserId(), "申请人不可经营店铺");
-            Shop shop = existingShop;
-            if (shop == null) {
-                shop = new Shop();
-                shop.setOwnerUserId(application.getApplicantUserId());
-                shop.setName(application.getShopName());
-                shop.setEnabled(0);
-                try {
-                    shops.insert(shop);
-                } catch (DuplicateKeyException e) {
-                    throw new BusinessException(409, "店铺名称已存在", e);
-                }
-            } else if (!shop.getId().equals(application.getShopId())
-                    || !application.getApplicantUserId().equals(shop.getOwnerUserId())) {
-                throw new BusinessException(409, "店铺归属已变化");
-            }
-            LocalDate qualificationValidUntil = storedDocuments(application).stream()
-                    .map(MerchantApplicationDocument::getValidUntil).filter(java.util.Objects::nonNull)
-                    .min(LocalDate::compareTo).orElse(null);
-            try {
-                shops.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Shop>()
-                        .eq(Shop::getId, shop.getId())
-                        .set(Shop::getName, application.getShopName())
-                        .set(Shop::getQualificationValidUntil, qualificationValidUntil)
-                        .set(Shop::getQualificationRevoked, 0));
-            } catch (DuplicateKeyException e) {
-                throw new BusinessException(409, "店铺名称已存在", e);
-            }
-            accounts.promoteMerchant(application.getApplicantUserId());
-            application.setShopId(shop.getId());
-            if (outbox.insertSearchShopRefresh(shop.getId()) != 1)
-                throw new IllegalStateException("店铺搜索事件写入失败");
-        }
+        var current = storedDocuments(application);
+        if (request.approved())
+            approveShop(application, existingShop, current);
         application.setStatus(decision);
         application.setRejectReason(request.approved() ? null : request.reason());
         application.setReviewedByUserId(reviewerId);
@@ -225,19 +194,58 @@ public class MerchantApplicationServiceImpl implements MerchantApplicationServic
         review.setReviewedAt(application.getReviewedAt());
         reviews.insert(review);
         BusinessEventLog.committed("merchant", "application_" + decision.toLowerCase(), "application", id);
-        return view(application);
+        return view(application, current);
+    }
+
+    private void approveShop(MerchantApplication application, Shop existingShop,
+                             List<MerchantApplicationDocument> current) {
+        validateStoredDocuments(application, current);
+        Long owner = application.getApplicantUserId();
+        accounts.requireShopOwner(owner, "申请人不可经营店铺");
+        if (existingShop != null && (!existingShop.getId().equals(application.getShopId())
+                || !owner.equals(existingShop.getOwnerUserId())))
+            throw new BusinessException(409, "店铺归属已变化");
+        LocalDate validUntil = current.stream().map(MerchantApplicationDocument::getValidUntil)
+                .filter(Objects::nonNull).min(LocalDate::compareTo).orElse(null);
+        try {
+            if (existingShop == null) {
+                Shop shop = new Shop();
+                shop.setOwnerUserId(owner);
+                shop.setName(application.getShopName());
+                shop.setEnabled(0);
+                shop.setQualificationRevoked(0);
+                shop.setQualificationValidUntil(validUntil);
+                shops.insert(shop);
+                application.setShopId(shop.getId());
+            } else {
+                shops.update(null, new LambdaUpdateWrapper<Shop>()
+                        .eq(Shop::getId, existingShop.getId())
+                        .set(Shop::getName, application.getShopName())
+                        .set(Shop::getQualificationValidUntil, validUntil)
+                        .set(Shop::getQualificationRevoked, 0));
+            }
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException(409, "店铺名称已存在", e);
+        }
+        accounts.promoteMerchant(owner);
     }
 
     @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<MerchantApplicationVO> pending() {
-        return applications.selectList(new LambdaQueryWrapper<MerchantApplication>()
+        var page = applications.selectList(new LambdaQueryWrapper<MerchantApplication>()
                 .eq(MerchantApplication::getStatus, "SUBMITTED")
-                .orderByAsc(MerchantApplication::getId).last("LIMIT 100"))
-                .stream().map(this::view).toList();
+                .orderByAsc(MerchantApplication::getId).last("LIMIT 100"));
+        if (page.isEmpty())
+            return List.of();
+        var current = documents.forVersions(page).stream()
+                .collect(groupingBy(MerchantApplicationDocument::getApplicationId));
+        return page.stream().map(row -> view(row, current.getOrDefault(row.getId(), List.of()))).toList();
     }
 
     /** 管理员读取前先确认媒体确实属于该申请的当前提交版本。 */
     @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Long reviewMediaId(Long applicationId, String documentType) {
         MerchantApplication application = applications.selectById(applicationId);
         if (application == null || "DRAFT".equals(application.getStatus()))
@@ -256,7 +264,7 @@ public class MerchantApplicationServiceImpl implements MerchantApplicationServic
         MerchantApplication application = applications.selectForUpdate(id);
         if (application == null || !applicantId.equals(application.getApplicantUserId()))
             throw new BusinessException(404, "申请不存在");
-        if (!java.util.Objects.equals(beforeLock.getShopId(), application.getShopId()))
+        if (!Objects.equals(beforeLock.getShopId(), application.getShopId()))
             throw new BusinessException(409, "店铺归属已变化");
         if (beforeLock.getShopId() != null && (shop == null || !shop.getId().equals(application.getShopId())
                 || !applicantId.equals(shop.getOwnerUserId())))
@@ -265,9 +273,11 @@ public class MerchantApplicationServiceImpl implements MerchantApplicationServic
         return application;
     }
 
-    private void saveDocuments(MerchantApplication application, List<MerchantApplicationSaveDTO.Document> input) {
+    private List<MerchantApplicationDocument> saveDocuments(MerchantApplication application,
+                                                           List<MerchantApplicationSaveDTO.Document> input) {
         input.stream().map(MerchantApplicationSaveDTO.Document::mediaId).distinct().sorted()
                 .forEach(id -> media.requireReadyCredentialOwned(id, application.getApplicantUserId()));
+        var saved = new ArrayList<MerchantApplicationDocument>(input.size());
         for (MerchantApplicationSaveDTO.Document item : input) {
             MerchantApplicationDocument document = new MerchantApplicationDocument();
             document.setApplicationId(application.getId());
@@ -276,11 +286,14 @@ public class MerchantApplicationServiceImpl implements MerchantApplicationServic
             document.setMediaId(item.mediaId());
             document.setValidUntil(item.validUntil());
             documents.insert(document);
+            saved.add(document);
         }
+        return saved;
     }
 
-    private void validateStoredDocuments(MerchantApplication application) {
-        List<MerchantApplicationSaveDTO.Document> input = storedDocuments(application).stream()
+    private void validateStoredDocuments(MerchantApplication application,
+                                         List<MerchantApplicationDocument> current) {
+        List<MerchantApplicationSaveDTO.Document> input = current.stream()
                 .map(d -> new MerchantApplicationSaveDTO.Document(d.getDocumentType(), d.getMediaId(), d.getValidUntil()))
                 .toList();
         validateDocuments(application.getBusinessType(), input);
@@ -293,12 +306,13 @@ public class MerchantApplicationServiceImpl implements MerchantApplicationServic
                 .orderByAsc(MerchantApplicationDocument::getId));
     }
 
-    private void validateBusinessType(String businessType) {
-        if (!Set.of("PERSONAL", "REGISTERED", "FOOD_HANDLING").contains(businessType))
-            throw new BusinessException(400, "经营类型无效");
-    }
-
     private void validateDocuments(String businessType, List<MerchantApplicationSaveDTO.Document> input) {
+        Set<String> required = switch (businessType) {
+            case "PERSONAL" -> Set.of("IDENTITY");
+            case "REGISTERED" -> Set.of("BUSINESS_LICENSE");
+            case "FOOD_HANDLING" -> Set.of("BUSINESS_LICENSE", "FOOD_LICENSE", "HEALTH_CERT");
+            default -> throw new BusinessException(400, "经营类型无效");
+        };
         Set<String> types = new HashSet<>();
         LocalDate today = LocalDate.now(BUSINESS_ZONE);
         for (MerchantApplicationSaveDTO.Document item : input) {
@@ -307,20 +321,18 @@ public class MerchantApplicationServiceImpl implements MerchantApplicationServic
             if (item.validUntil() != null && item.validUntil().isBefore(today))
                 throw new BusinessException(409, "资质已过期");
         }
-        Set<String> required = switch (businessType) {
-            case "PERSONAL" -> Set.of("IDENTITY");
-            case "REGISTERED" -> Set.of("BUSINESS_LICENSE");
-            case "FOOD_HANDLING" -> Set.of("BUSINESS_LICENSE", "FOOD_LICENSE", "HEALTH_CERT");
-            default -> throw new BusinessException(400, "经营类型无效");
-        };
         if (!types.containsAll(required))
             throw new BusinessException(400, "缺少必需资质");
     }
 
     private MerchantApplicationVO view(MerchantApplication application) {
+        return view(application, storedDocuments(application));
+    }
+
+    private MerchantApplicationVO view(MerchantApplication application, List<MerchantApplicationDocument> current) {
         return new MerchantApplicationVO(application.getId(), application.getShopId(), application.getShopName(),
                 application.getBusinessType(), application.getStatus(), application.getVersion(),
-                application.getRejectReason(), storedDocuments(application).stream()
+                application.getRejectReason(), current.stream()
                 .map(d -> new MerchantApplicationVO.Document(d.getDocumentType(), d.getMediaId(), d.getValidUntil()))
                 .toList());
     }

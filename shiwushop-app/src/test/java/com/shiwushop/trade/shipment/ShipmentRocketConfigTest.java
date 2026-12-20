@@ -72,11 +72,11 @@ class ShipmentRocketConfigTest {
         var business = mock(ShipmentConfirmConsumer.class);
         var listener = config.shipmentRocketListener(business);
         var message = new MessageExt();
-        message.setBody("42".getBytes(StandardCharsets.UTF_8));
+        message.setBody("shipment:42".getBytes(StandardCharsets.UTF_8));
         message.setMsgId("receipt-42");
         assertEquals(ConsumeConcurrentlyStatus.CONSUME_SUCCESS, listener.consumeMessage(List.of(message), null));
-        verify(business).handle("42");
-        doThrow(new IllegalStateException("transaction rolled back")).when(business).handle("42");
+        verify(business).handle("shipment:42");
+        doThrow(new IllegalStateException("transaction rolled back")).when(business).handle("shipment:42");
         assertEquals(ConsumeConcurrentlyStatus.RECONSUME_LATER, listener.consumeMessage(List.of(message), null));
     }
 

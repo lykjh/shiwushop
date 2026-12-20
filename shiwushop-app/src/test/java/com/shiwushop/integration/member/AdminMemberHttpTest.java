@@ -1,7 +1,8 @@
 package com.shiwushop.integration.member;
 
+import com.shiwushop.member.mapper.MemberPointRedemptionMapper;
 import com.shiwushop.member.service.MemberTaskService;
-import com.shiwushop.payment.service.impl.LocalSimulationGateway;
+import com.shiwushop.trade.service.impl.LocalSimulationGateway;
 import com.shiwushop.support.CommerceFixture;
 import com.shiwushop.support.PaymentHttpFixture;
 import com.shiwushop.support.TestAccounts;
@@ -16,10 +17,12 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.shiwushop.member.service.MemberAdministrationService;
 import com.shiwushop.member.dto.GrowthAdjustment;
+import com.shiwushop.member.dto.PointAdjustment;
 import com.shiwushop.common.BusinessException;
 
 import java.math.BigDecimal;
@@ -31,6 +34,7 @@ import java.util.*;
 import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.autoconfigure.exclude=", "shop.member.enabled=true", "shop.member.reward-start-at=2026-11-01T00:00:00",
@@ -51,6 +55,8 @@ class AdminMemberHttpTest {
     OrderRewardService reconciliation;
     @Autowired
     MemberAdministrationService administration;
+    @MockitoSpyBean
+    MemberPointRedemptionMapper redemption;
     @Autowired
     PlatformTransactionManager transactionManager;
     @MockitoBean(name = "localSimulationGateway")
@@ -112,6 +118,92 @@ class AdminMemberHttpTest {
         assertEquals(1,
                 count("SELECT COUNT(*) FROM audit_events WHERE target_id=? AND action IN ('MEMBER_GROWTH_ADJUSTED','MEMBER_POINTS_ADJUSTED')",
                         fixture.buyer.id()));
+    }
+
+    @Test
+    void pointDebitUsesExpiryOrderAcrossBatchesAndReplaysTheOriginalBalance() {
+        long admin = new TestAccounts(jdbc).create("ADMIN", "Shop123!").id();
+        long user = fixture.buyer.id();
+        var tx = new TransactionTemplate(transactionManager);
+        tx.executeWithoutResult(status -> {
+            for (int i = 202; i > 0; i--) {
+                var expiry = NOW.plusDays(i).atOffset(ZoneOffset.ofHours(8));
+                administration.adjustPoints(admin, user, "grant-" + i,
+                        new PointAdjustment(10L, "活动补发", "points-" + i, expiry));
+            }
+        });
+        var request = new PointAdjustment(-2007L, "撤回错发积分", "adjust-ticket", null);
+        doAnswer(call -> {
+            long entry = call.getArgument(0);
+            assertEquals(2000, count("SELECT SUM(units) FROM member_point_allocations WHERE entry_id=?", entry));
+            return 0;
+        }).when(redemption).insertAllocations(anyLong(), argThat(rows -> rows.size() == 1));
+        var error = assertThrows(IllegalStateException.class,
+                () -> administration.adjustPoints(admin, user, "reverse", request));
+        assertEquals("积分来源分摊未完整入账", error.getMessage());
+        reset(redemption);
+        assertEquals(2020, count("SELECT available_point_units FROM member_accounts WHERE user_id=?", user));
+        assertEquals(0, count("SELECT SUM(reversed_units) FROM member_point_lots WHERE user_id=?", user));
+        assertEquals(202, count("SELECT COUNT(*) FROM member_point_entries WHERE user_id=?", user));
+        assertEquals(202, count("""
+                SELECT COUNT(*) FROM member_point_allocations a JOIN member_point_lots l ON a.lot_id=l.id
+                WHERE l.user_id=? AND a.allocation_kind='ADJUST'
+                """, user));
+
+        var result = tx.execute(status -> {
+            int before = statements();
+            var response = administration.adjustPoints(admin, user, "reverse", request);
+            int count = statements() - before;
+            System.out.printf("SQL admin adjust 201 lots=%d%n", count);
+            assertTrue(count > 0 && count <= 24, "跨 201 个积分来源的扣减 SQL " + count);
+            return response;
+        });
+        assertEquals(13, result.availablePointUnits());
+        assertEquals(0, result.pointDebtUnits());
+        assertEquals(201, count("""
+                SELECT COUNT(*) FROM member_point_allocations WHERE entry_id=?
+                AND allocation_kind='ADJUST' AND allocation_ordinal=0 AND original_allocation_id IS NULL
+                """, result.entryId()));
+        assertEquals(2007, count("SELECT SUM(units) FROM member_point_allocations WHERE entry_id=?", result.entryId()));
+        assertEquals(200, count("""
+                SELECT COUNT(*) FROM member_point_lots WHERE user_id=? AND available_units=0
+                AND status='EXHAUSTED' AND reversed_units=10 AND spent_units=0
+                """, user));
+        assertEquals(List.of(10L, 3L), jdbc.queryForList("""
+                SELECT available_units FROM member_point_lots WHERE user_id=? AND status='ACTIVE'
+                ORDER BY expires_at DESC
+                """, Long.class, user));
+        administration.adjustPoints(admin, user, "later", new PointAdjustment(-1L, "重新核算", "extra", null));
+        assertEquals(result, administration.adjustPoints(admin, user, "reverse", request));
+        assertEquals(12, count("SELECT available_point_units FROM member_accounts WHERE user_id=?", user));
+    }
+
+    @Test
+    void rolledBackDebitLeavesBothSourcesAvailableForRetry() {
+        long admin = new TestAccounts(jdbc).create("ADMIN", "Shop123!").id();
+        long user = fixture.buyer.id();
+        var grant = new PointAdjustment(10L, "消费补发", "grant", NOW.plusDays(1).atOffset(ZoneOffset.ofHours(8)));
+        administration.adjustPoints(admin, user, "a", grant);
+        administration.adjustPoints(admin, user, "b", grant);
+        var debit = new PointAdjustment(-13L, "冲回补发", "debit", null);
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            assertEquals(7, administration.adjustPoints(admin, user, "debit", debit).availablePointUnits());
+            assertEquals(13, count("SELECT SUM(reversed_units) FROM member_point_lots WHERE user_id=?", user));
+            status.setRollbackOnly();
+        });
+        assertEquals(20, count("SELECT available_point_units FROM member_accounts WHERE user_id=?", user));
+        assertEquals(0, count("SELECT SUM(reversed_units) FROM member_point_lots WHERE user_id=?", user));
+        assertEquals(2, count("SELECT COUNT(*) FROM member_point_entries WHERE user_id=?", user));
+        assertEquals(7, administration.adjustPoints(admin, user, "debit", debit).availablePointUnits());
+        assertEquals(List.of(10L, 3L), jdbc.queryForList("""
+                SELECT reversed_units FROM member_point_lots WHERE user_id=? ORDER BY id
+                """, Long.class, user));
+    }
+
+    private int statements() {
+        return jdbc.queryForList("""
+                SHOW SESSION STATUS WHERE Variable_name IN ('Com_select','Com_insert','Com_update','Com_update_multi')
+                """).stream().mapToInt(row -> Integer.parseInt(row.get("Value").toString())).sum();
     }
 
     @Test

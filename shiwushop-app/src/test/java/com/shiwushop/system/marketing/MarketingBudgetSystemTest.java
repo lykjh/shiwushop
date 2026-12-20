@@ -38,12 +38,15 @@ class MarketingBudgetSystemTest {
     void committedAdjustmentSurvivesKillAndTwoInstancesCannotShrinkBelowCommitments() throws Exception {
         boolean development = URL.startsWith("jdbc:mysql://127.0.0.1:24306/shiwushop_marketing_dev3_20261105b?");
         boolean independent = URL.startsWith("jdbc:mysql://127.0.0.1:24306/shiwushop_marketing_test3_20261105b?");
-        assertTrue(development || independent);
+        boolean regression = URL.startsWith("jdbc:mysql://127.0.0.1:24306/shiwushop_marketing_deploy_regression?");
+        assertTrue(development || independent || regression);
         assertEquals("28379", REDIS_PORT);
-        assertEquals(development ? "3" : "11", REDIS_DATABASE);
+        assertEquals(regression ? "12" : (development ? "3" : "11"), REDIS_DATABASE);
         assertFalse(USERNAME.isBlank());
         Path evidence = Path.of(System.getProperty("marketing.system.evidence")).toAbsolutePath().normalize();
-        assertTrue(evidence.startsWith(development ? MATERIALS : TEST_MATERIALS));
+        Path evidenceRoot = regression ? Path.of("target", "marketing-system-evidence").toAbsolutePath()
+                : development ? MATERIALS : TEST_MATERIALS;
+        assertTrue(evidence.startsWith(evidenceRoot));
         Files.createDirectories(evidence);
         TestAccounts.Account admin;
         long budget, entry;
@@ -157,10 +160,13 @@ class MarketingBudgetSystemTest {
                     "--spring.datasource.password=" + PASSWORD,
                     "--spring.datasource.hikari.maximum-pool-size=4", "--spring.data.redis.port=" + REDIS_PORT,
                     "--spring.data.redis.database=" + REDIS_DATABASE,
+                    "--spring.data.redis.host=127.0.0.1",
+                    "--shop.auth.jwt.secret=" + Objects.requireNonNull(System.getProperty("shop.auth.jwt.secret")),
+                    "--shop.auth.jwt.cookie-path=/", "--shop.auth.jwt.cookie-secure=false",
+                    "--shop.auth.flow.cookie-secure=false",
                     "--shop.privacy.key-v1-base64=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
                     "--shop.sms.lookup-key-base64=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
                     "--shop.member.enabled=false", "--shop.marketing.enabled=true",
-                    "--shop.search.discovery-enabled=false", "--shop.search.worker-enabled=false",
                     "--shop.shipment.rocket-enabled=false", "--shop.shipment.expiry-enabled=false",
                     "--shop.payment.expiry-scan-delay-ms=86400000", "--shop.payment.refund-scan-delay-ms=86400000",
                     "--shop.aftersale.timeout-scan-delay-ms=86400000",

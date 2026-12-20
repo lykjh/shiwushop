@@ -1,6 +1,6 @@
 package com.shiwushop.integration.marketing;
 
-import com.shiwushop.payment.service.impl.LocalSimulationGateway;
+import com.shiwushop.trade.service.impl.LocalSimulationGateway;
 import com.shiwushop.product.service.ProductArchiveConstraint;
 import com.shiwushop.support.CommerceFixture;
 import com.shiwushop.support.PaymentHttpFixture;

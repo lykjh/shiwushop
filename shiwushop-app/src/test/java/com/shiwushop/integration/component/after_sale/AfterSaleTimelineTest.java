@@ -10,6 +10,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -22,13 +23,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT, properties = {
-        "spring.autoconfigure.exclude=", "server.port=18127", "shop.member.enabled=false",
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "spring.autoconfigure.exclude=", "shop.member.enabled=false",
         "shop.marketing.enabled=false", "shop.privacy.key-v1-base64=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "spring.datasource.url=jdbc:mysql://127.0.0.1:24306/shiwushop_trade_test4_20261105b"
                 + "?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai",
         "spring.data.redis.host=127.0.0.1", "spring.data.redis.port=28379", "spring.data.redis.database=12"})
 class AfterSaleTimelineTest {
+    @LocalServerPort int port;
+
     @DynamicPropertySource
     static void credentials(DynamicPropertyRegistry properties) {
         properties.add("spring.datasource.username",
@@ -48,7 +51,7 @@ class AfterSaleTimelineTest {
             assertTrue(connection.getMetaData().getURL()
                     .startsWith("jdbc:mysql://127.0.0.1:24306/shiwushop_trade_test4_20261105b"));
         }
-        fixture = new CommerceFixture(jdbc, "http://127.0.0.1:18127");
+        fixture = new CommerceFixture(jdbc, "http://127.0.0.1:" + port);
     }
 
     @AfterEach
@@ -101,7 +104,7 @@ class AfterSaleTimelineTest {
         assertEquals(404, fixture.merchantClient.get("/merchant/shops/" + (fixture.catalog.shop + 100000)
                 + "/after-sales/" + sale + "/timeline").statusCode());
         var other = new TestAccounts(jdbc);
-        var stranger = CommerceFixture.login("http://127.0.0.1:18127", other.create("USER", "Shop123!"));
+        var stranger = CommerceFixture.login("http://127.0.0.1:" + port, other.create("USER", "Shop123!"));
         try {
             assertEquals(404, stranger.get(buyerPath).statusCode());
         } finally {

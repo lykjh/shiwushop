@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 // 强制集成入口：无条件跳过；必须显式 -Dtest=ShipmentRocketLiveIT，环境缺失即失败。
 @SpringBootTest(properties = {
+        "shop.shipment.simulation-enabled=true",
         "shop.shipment.rocket-enabled=true",
         "shop.shipment.rocket-name-server=localhost:29876", "shop.shipment.expiry-enabled=false",
         "shop.shipment.scan-delay-ms=600000", "shop.privacy.key-v1-base64=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
@@ -32,7 +33,7 @@ class ShipmentRocketLiveIT {
     @Autowired
     ShipmentMapper shipmentMapper;
     @Autowired
-    ShipmentOutboxPublisher publisher;
+    ShipmentRocketPublisher publisher;
     @Autowired
     ShipmentConfirmConsumer consumer;
     @Autowired
@@ -43,8 +44,6 @@ class ShipmentRocketLiveIT {
     ApplicationContext context;
     @Autowired
     ShipmentRocketHealthIndicator health;
-    @Autowired
-    com.shiwushop.common.outbox.OutboxEventMapper outbox;
     private Long merchantId, buyerId, shopId, orderId, categoryId, productId, skuId;
 
     @BeforeEach
@@ -56,27 +55,19 @@ class ShipmentRocketLiveIT {
     }
 
     @Test
-    void tenDayReservationAndEarlyDeliveryRollback() {
+    void threeDaySigningAndEarlyDeliveryGuard() {
         createShipmentFixture();
         var shipment = shipmentMapper.selectByOrderId(orderId);
-        long event = eventId(shipment.getId());
-        assertEquals(shipment.getShippedAt().plusDays(10), shipment.getAutoConfirmAt());
-        assertEquals(shipment.getAutoConfirmAt().minusHours(23),
-                jdbc.queryForObject("SELECT next_attempt_at FROM outbox_events WHERE id=?", LocalDateTime.class,
-                        event));
-        publisher.publishPending();
-        assertEquals(0, jdbc.queryForObject("SELECT attempts FROM outbox_events WHERE id=?", Integer.class, event));
-        assertThrows(IllegalStateException.class, () -> consumer.handle(Long.toString(event)));
-        assertEquals(0, consumed(event));
-        jdbc.update(
-                "UPDATE shipments SET shipped_at=DATE_SUB(NOW(),INTERVAL 10 DAY), auto_confirm_at=DATE_SUB(NOW(),INTERVAL 1 SECOND) WHERE id=?",
-                shipment.getId());
-        consumer.handle(Long.toString(event));
-        consumer.handle(Long.toString(event));
-        assertEquals(1, consumed(event));
-        assertEquals(1, jdbc.queryForObject(
-                "SELECT COUNT(*) FROM audit_events WHERE action='SHIPMENT_CONFIRMED_BY_SYSTEM' AND target_id=?",
+        assertEquals(shipment.getCarrierSignedAt().plusDays(3), shipment.getAutoConfirmAt());
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM outbox_events WHERE aggregate_type='SHIPMENT' AND aggregate_id=?",
                 Integer.class, shipment.getId()));
+        assertThrows(IllegalStateException.class, () -> consumer.handle("shipment:" + shipment.getId()));
+        assertEquals(0, audits(shipment.getId()));
+        makeDue(shipment.getId());
+        consumer.handle("shipment:" + shipment.getId());
+        consumer.handle("shipment:" + shipment.getId());
+        assertEquals(1, audits(shipment.getId()));
     }
 
     @Test
@@ -98,109 +89,82 @@ class ShipmentRocketLiveIT {
     }
 
     @Test
-    void retryBackoffIsNotCountedAsFutureReservation() {
-        var now = LocalDateTime.now(clock);
-        long before = outbox.futureShipmentCount(now);
-        createShipmentFixture();
-        var shipment = shipmentMapper.selectByOrderId(orderId);
-        assertEquals(before + 1, outbox.futureShipmentCount(now));
-        jdbc.update("UPDATE shipments SET auto_confirm_at=? WHERE id=?", now.plusMinutes(5), shipment.getId());
-        jdbc.update("UPDATE outbox_events SET attempts=1,next_attempt_at=? WHERE id=?", now.plusMinutes(1),
-                eventId(shipment.getId()));
-        assertEquals(before, outbox.futureShipmentCount(now));
-    }
-
-    @Test
     void realMessageConfirmsOnlyAfterDeadlineWithScannerAbsent() throws Exception {
         createShipmentFixture();
         var shipment = shipmentMapper.selectByOrderId(orderId);
-        long event = eventId(shipment.getId());
         LocalDateTime due = LocalDateTime.now(clock).plusSeconds(5).withNano(0);
         jdbc.update("UPDATE shipments SET auto_confirm_at=? WHERE id=?", due, shipment.getId());
-        jdbc.update("UPDATE outbox_events SET next_attempt_at=NOW() WHERE id=?", event);
-        publisher.publishPending();
-        assertEquals("PUBLISHED",
-                jdbc.queryForObject("SELECT status FROM outbox_events WHERE id=?", String.class, event));
-        long timeout = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
-        while (consumed(event) == 0 && System.nanoTime() < timeout)
+        publisher.onSigned(new ShipmentSignedEvent(shipment.getId(), due));
+        long timeout = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (audits(shipment.getId()) == 0 && System.nanoTime() < timeout)
             Thread.sleep(100);
-        assertEquals(1, consumed(event));
+        assertEquals(1, audits(shipment.getId()));
         var confirmed = shipmentMapper.selectById(shipment.getId());
         assertEquals("CONFIRMED", confirmed.getStatus().name());
         assertFalse(confirmed.getConfirmedAt().isBefore(due));
         assertEquals("SYSTEM", confirmed.getConfirmSource().name());
-        System.out.printf("ROCKET_SAMPLE eventId=%d shipmentId=%d D=%s C=%s lateMs=%d%n", event, shipment.getId(), due,
+        System.out.printf("ROCKET_SAMPLE shipmentId=%d D=%s C=%s lateMs=%d%n", shipment.getId(), due,
                 confirmed.getConfirmedAt(), Duration.between(due, confirmed.getConfirmedAt()).toMillis());
     }
 
     @Test
-    void templateRejectsBeyond24HoursAndAccepts23Hours() throws Exception {
-        for (long delay : new long[]{86405, 864000}) {
+    void templateRejectsBeyondThreeDaysAndAcceptsThreeDays() {
+        for (long delay : new long[]{259205, 864000}) {
             assertThrows(org.springframework.messaging.MessagingException.class, () ->
                     producer.syncSendDeliverTimeMills(ShipmentRocketConfig.TOPIC + ":LIMIT_PROBE", "1",
                             System.currentTimeMillis() + delay * 1000));
         }
         assertEquals(org.apache.rocketmq.client.producer.SendStatus.SEND_OK,
                 producer.syncSendDeliverTimeMills(ShipmentRocketConfig.TOPIC + ":LIMIT_PROBE", "1",
-                        System.currentTimeMillis() + 23 * 3600 * 1000).getSendStatus());
+                        System.currentTimeMillis() + 259200000L).getSendStatus());
     }
+
     @Test
-    void transactionFailureRollsBackBusinessAuditAndDedupe() {
+    void transactionFailureRollsBackBusinessAndAudit() {
         createShipmentFixture();
         var shipment = shipmentMapper.selectByOrderId(orderId);
-        long event = eventId(shipment.getId());
-        jdbc.update(
-                "UPDATE shipments SET shipped_at=DATE_SUB(NOW(),INTERVAL 10 DAY), auto_confirm_at=DATE_SUB(NOW(),INTERVAL 1 SECOND) WHERE id=?",
-                shipment.getId());
+        makeDue(shipment.getId());
         var tx = new org.springframework.transaction.support.TransactionTemplate(
                 context.getBean(org.springframework.transaction.PlatformTransactionManager.class));
         assertThrows(IllegalStateException.class, () -> tx.executeWithoutResult(status -> {
-            consumer.handle(Long.toString(event));
+            consumer.handle("shipment:" + shipment.getId());
             throw new IllegalStateException("injected before commit");
         }));
-        assertEquals(0, consumed(event));
         assertEquals("SHIPPED", shipmentMapper.selectById(shipment.getId()).getStatus().name());
-        assertEquals(0, jdbc.queryForObject(
-                "SELECT COUNT(*) FROM audit_events WHERE action='SHIPMENT_CONFIRMED_BY_SYSTEM' AND target_id=?",
-                Integer.class, shipment.getId()));
-        consumer.handle(Long.toString(event));
-        assertEquals(1, consumed(event));
-    }
-
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"PENDING", "PUBLISHED", "DEAD"})
-    void independentScannerCompensatesEveryOutboxState(String state) {
-        createShipmentFixture();
-        var shipment = shipmentMapper.selectByOrderId(orderId);
-        long event = eventId(shipment.getId());
-        jdbc.update(
-                "UPDATE shipments SET shipped_at=DATE_SUB(NOW(),INTERVAL 10 DAY), auto_confirm_at=DATE_SUB(NOW(),INTERVAL 1 SECOND) WHERE id=?",
-                shipment.getId());
-        jdbc.update("UPDATE outbox_events SET status=? WHERE id=?", state, event);
-        new ShipmentExpiryJob(shipments, shipmentMapper, clock).confirmDue();
-        new ShipmentExpiryJob(shipments, shipmentMapper, clock).confirmDue();
-        assertEquals("CONFIRMED", shipmentMapper.selectById(shipment.getId()).getStatus().name());
-        assertEquals(0, consumed(event), "本项证明扫描，不冒充 MQ 消费");
-        assertEquals(1, jdbc.queryForObject(
-                "SELECT COUNT(*) FROM audit_events WHERE action='SHIPMENT_CONFIRMED_BY_SYSTEM' AND target_id=?",
-                Integer.class, shipment.getId()));
+        assertEquals(0, audits(shipment.getId()));
+        consumer.handle("shipment:" + shipment.getId());
+        assertEquals(1, audits(shipment.getId()));
     }
 
     @Test
-    void invalidAndUnknownEventsCannotCreateDedupe() {
-        for (String body : new String[]{"bad", "0", "-1", "9223372036854775808", "9223372036854775807"})
+    void independentScannerCompensatesMissingMessage() {
+        createShipmentFixture();
+        var shipment = shipmentMapper.selectByOrderId(orderId);
+        makeDue(shipment.getId());
+        new ShipmentExpiryJob(shipments, shipmentMapper, clock).confirmDue();
+        new ShipmentExpiryJob(shipments, shipmentMapper, clock).confirmDue();
+        assertEquals("CONFIRMED", shipmentMapper.selectById(shipment.getId()).getStatus().name());
+        assertEquals(1, audits(shipment.getId()));
+    }
+
+    @Test
+    void invalidAndUnknownPayloadsAreHandledSafely() {
+        for (String body : new String[]{"bad", "0", "-1", "shipment:9223372036854775808"})
             assertThrows(IllegalArgumentException.class, () -> consumer.handle(body));
+        assertDoesNotThrow(() -> consumer.handle("9223372036854775807"));
+        assertDoesNotThrow(() -> consumer.handle("shipment:9223372036854775807"));
     }
 
-    private long eventId(long shipment) {
-        return jdbc.queryForObject("SELECT id FROM outbox_events WHERE aggregate_type='SHIPMENT' AND aggregate_id=?",
-                Long.class, shipment);
+    private void makeDue(long shipmentId) {
+        jdbc.update("UPDATE shipments SET shipped_at=NOW()-INTERVAL 4 DAY, " +
+                "carrier_signed_at=NOW()-INTERVAL 3 DAY-INTERVAL 1 SECOND, " +
+                "auto_confirm_at=NOW()-INTERVAL 1 SECOND WHERE id=?", shipmentId);
     }
 
-    private int consumed(long event) {
+    private int audits(long shipmentId) {
         return jdbc.queryForObject(
-                "SELECT COUNT(*) FROM consumed_events WHERE consumer_name='shipment-auto-confirm' AND event_id=?",
-                Integer.class, event);
+                "SELECT COUNT(*) FROM audit_events WHERE action='SHIPMENT_CONFIRMED_BY_SYSTEM' AND target_id=?",
+                Integer.class, shipmentId);
     }
 
     private void createShipmentFixture() {
@@ -228,18 +192,16 @@ class ShipmentRocketLiveIT {
         skuId = jdbc.queryForObject("SELECT id FROM skus WHERE product_id=?", Long.class, productId);
         context.getBean(com.shiwushop.trade.mapper.order.OrderMapper.class)
                 .insertCheckoutItem(orderId, skuId, "旅行收纳包", "标准款", 1, new BigDecimal("40.00"));
-        shipments.ship(merchantId, shopId, orderId, new ShipmentCreateDTO("顺丰", "SF-ROCKET"));
+        var shipment = shipments.ship(merchantId, shopId, orderId, new ShipmentCreateDTO("顺丰", "SF-ROCKET"));
+        assertNull(shipment.autoConfirmAt());
+        shipments.simulateTracking(merchantId, shopId, orderId, shipment.shipmentId(),
+                ShipmentService.SimulatedTrackingStep.SIGNED);
     }
 
     @AfterEach
     void cleanUp() {
         if (orderId != null) {
-            jdbc.update("DELETE FROM consumed_events WHERE event_id IN (SELECT id FROM outbox_events " +
-                            "WHERE aggregate_type='SHIPMENT' AND aggregate_id IN (SELECT id FROM shipments WHERE order_id=?))",
-                    orderId);
             jdbc.update("DELETE FROM audit_events WHERE target_type='SHIPMENT' AND target_id IN " +
-                    "(SELECT id FROM shipments WHERE order_id=?)", orderId);
-            jdbc.update("DELETE FROM outbox_events WHERE aggregate_type='SHIPMENT' AND aggregate_id IN " +
                     "(SELECT id FROM shipments WHERE order_id=?)", orderId);
             jdbc.update("DELETE FROM shipment_items WHERE shipment_id IN (SELECT id FROM shipments WHERE order_id=?)", orderId);
             jdbc.update("DELETE FROM shipments WHERE order_id=?", orderId);

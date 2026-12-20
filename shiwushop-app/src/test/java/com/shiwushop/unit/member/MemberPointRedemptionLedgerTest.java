@@ -3,12 +3,14 @@ package com.shiwushop.unit.member;
 import com.shiwushop.common.BusinessException;
 import com.shiwushop.member.mapper.MemberMapper;
 import com.shiwushop.member.mapper.MemberPointRedemptionMapper;
+import com.shiwushop.member.mapper.MemberPointRedemptionMapper.Allocation;
 import com.shiwushop.member.model.MemberAccount;
 import com.shiwushop.member.model.MemberPointEntry;
 import com.shiwushop.member.model.MemberPointLot;
 import com.shiwushop.member.service.MemberAccountService;
 import com.shiwushop.member.service.impl.MemberPointLedger;
 import com.shiwushop.member.service.impl.MemberPointRedemptionLedger;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -27,9 +29,20 @@ class MemberPointRedemptionLedgerTest {
     private final MemberMapper mapper = mock(MemberMapper.class);
     private final MemberPointRedemptionMapper redemption = mock(MemberPointRedemptionMapper.class);
     private final MemberAccountService accounts = mock(MemberAccountService.class);
-    private final MemberPointLedger points = mock(MemberPointLedger.class);
+    private final MemberPointLedger points = new MemberPointLedger(mapper, redemption);
     private final MemberPointRedemptionLedger ledger = new MemberPointRedemptionLedger(mapper, redemption,
             accounts, points, CLOCK);
+
+    @BeforeEach
+    void batchWrites() {
+        when(redemption.updateLots(anyLong(), anyList())).thenAnswer(call -> call.<List<?>>getArgument(1).size());
+        when(redemption.insertAllocations(anyLong(), anyList())).thenAnswer(call -> call.<List<?>>getArgument(1).size());
+        var ids = new java.util.concurrent.atomic.AtomicLong(100);
+        doAnswer(call -> {
+            ((MemberPointEntry) call.getArgument(0)).setId(ids.getAndIncrement());
+            return null;
+        }).when(mapper).insertPointEntry(any());
+    }
 
     private MemberAccount account(long available, long debt) {
         var account = new MemberAccount();
@@ -66,20 +79,27 @@ class MemberPointRedemptionLedgerTest {
         var first = lot(11, 300, 0, NOW.plusDays(1));
         var second = lot(12, 600, 0, NOW.plusDays(2));
         when(mapper.availableLots(3L, NOW)).thenReturn(List.of(first, second));
-        when(points.change(any(), eq("SPEND"), eq("POINTS:SPEND:7"), eq(7L), isNull(), eq(-500L), eq(0L)))
-                .thenReturn(entry(99, 7, 3));
 
-        assertEquals(99, ledger.spend(3, 7, 500));
+        assertEquals(100, ledger.spend(3, 7, 500));
         assertEquals(0, first.getAvailableUnits());
         assertEquals(300, first.getSpentUnits());
         assertEquals(400, second.getAvailableUnits());
         assertEquals(200, second.getSpentUnits());
-        verify(mapper).allocate(99L, 11L, "SPEND", 300);
-        verify(mapper).allocate(99L, 12L, "SPEND", 200);
+        verify(redemption).insertAllocations(100, List.of(new Allocation(11, null, "SPEND", 0, 300),
+                new Allocation(12, null, "SPEND", 0, 200)));
 
         account(900, 1);
         assertEquals(409, assertThrows(BusinessException.class, () -> ledger.spend(3, 8, 100)).getCode());
-        verify(points, never()).change(any(), eq("SPEND"), eq("POINTS:SPEND:8"), any(), any(), anyLong(), anyLong());
+        verify(mapper, times(1)).insertPointEntry(any());
+    }
+
+    @Test
+    void accountWithInsufficientSourceLotsCannotPostASpend() {
+        account(500, 0);
+        when(mapper.availableLots(3L, NOW)).thenReturn(List.of(lot(11, 300, 0, NOW.plusDays(1))));
+        assertThrows(IllegalStateException.class, () -> ledger.spend(3, 7, 500));
+        verify(mapper, never()).insertPointEntry(any());
+        verifyNoInteractions(redemption);
     }
 
     @Test
@@ -89,17 +109,14 @@ class MemberPointRedemptionLedgerTest {
         when(redemption.spendAllocations("POINTS:SPEND:7"))
                 .thenReturn(List.of(new MemberPointRedemptionMapper.SpendAllocation(91L, 11L, 500, 0)));
         var original = lot(11, 0, 500, NOW);
-        when(redemption.lockLot(11)).thenReturn(original);
-        doAnswer(call -> {
-            ((MemberPointEntry) call.getArgument(1)).setId(100L);
-            return null;
-        }).when(points).record(any(), any());
+        when(redemption.lockLots(3L, List.of(11L))).thenReturn(List.of(original));
 
         assertEquals(100, ledger.returnSpent(3, 7, null, 500, "cancel-7", false));
         assertEquals(0, original.getSpentUnits());
         assertEquals(500, original.getExpiredUnits());
         assertEquals("EXPIRED", original.getStatus());
-        verify(redemption).allocateLinked(100, 11, 91, "RETURN", 1, 500);
+        verify(redemption).insertAllocations(eq(100L), argThat(rows ->
+                        rows.contains(new Allocation(11, 91L, "RETURN", 1, 500))));
         verify(mapper, never()).insertLot(any());
     }
 
@@ -109,11 +126,9 @@ class MemberPointRedemptionLedgerTest {
         when(mapper.pointEntry("POINTS:SPEND:7")).thenReturn(entry(99, 7, 3));
         when(redemption.spendAllocations("POINTS:SPEND:7"))
                 .thenReturn(List.of(new MemberPointRedemptionMapper.SpendAllocation(91L, 11L, 500, 0)));
-        when(redemption.lockLot(11)).thenReturn(lot(11, 0, 500, NOW));
-        doAnswer(call -> {
-            ((MemberPointEntry) call.getArgument(1)).setId(100L);
-            return null;
-        }).when(points).record(any(), any());
+        when(redemption.lockLots(3L, List.of(11L))).thenReturn(List.of(lot(11, 0, 500, NOW)));
+        when(redemption.accountDebts(3L)).thenReturn(List.of(
+                new MemberPointRedemptionMapper.DebtSource(201L, 11L, 91L, 100, 0, 0)));
         doAnswer(call -> {
             ((MemberPointLot) call.getArgument(0)).setId(12L);
             return null;
@@ -128,11 +143,11 @@ class MemberPointRedemptionLedgerTest {
         assertEquals(100, lot.getValue().getDebtOffsetUnits());
         assertEquals(NOW.plusDays(30), lot.getValue().getExpiresAt());
         var pointEntry = org.mockito.ArgumentCaptor.forClass(MemberPointEntry.class);
-        verify(points, times(2)).record(any(), pointEntry.capture());
+        verify(mapper, times(2)).insertPointEntry(pointEntry.capture());
         assertEquals(-100, pointEntry.getAllValues().get(1).getDebtDelta());
         assertEquals("PLATFORM_FAILURE_EXPIRED_POINTS", pointEntry.getAllValues().get(1).getReason());
-        verify(mapper).allocate(100L, 12L, "COMPENSATE", 400);
-        verify(points).allocateDebtOffset(eq(3L), eq(100L), eq(12L), eq(100L), anyLong());
+        verify(mapper).allocate(101L, 12L, "COMPENSATE", 400);
+        verify(redemption).insertAllocations(101L, List.of(new Allocation(12L, 201L, "DEBT_OFFSET", 1, 100)));
     }
 
     @Test
@@ -148,15 +163,15 @@ class MemberPointRedemptionLedgerTest {
         assertEquals(100, ledger.returnSpent(3, 7, null, 500, "cancel-7", false));
         assertEquals(409, assertThrows(BusinessException.class,
                 () -> ledger.returnSpent(3, 7, null, 400, "cancel-7", false)).getCode());
-        verify(redemption, never()).lockLot(anyLong());
+        verify(redemption, never()).lockLots(anyLong(), anyList());
 
         when(mapper.pointEntry("POINTS:SPEND:7")).thenReturn(original);
         when(redemption.spendAllocations("POINTS:SPEND:7"))
                 .thenReturn(List.of(new MemberPointRedemptionMapper.SpendAllocation(91L, 11L, 500, 400)));
         assertEquals(409, assertThrows(BusinessException.class,
                 () -> ledger.returnSpent(3, 7, null, 200, "cancel-8", false)).getCode());
-        verify(redemption, never()).lockLot(anyLong());
-        verify(points, never()).record(any(), any());
+        verify(redemption, never()).lockLots(anyLong(), anyList());
+        verify(mapper, never()).insertPointEntry(any());
     }
 
     @Test
@@ -165,19 +180,11 @@ class MemberPointRedemptionLedgerTest {
         when(mapper.pointEntry("POINTS:SPEND:7")).thenReturn(entry(99, 7, 3));
         when(redemption.spendAllocations("POINTS:SPEND:7"))
                 .thenReturn(List.of(new MemberPointRedemptionMapper.SpendAllocation(91L, 11L, 500, 0)));
-        when(redemption.lockLot(11)).thenReturn(lot(11, 0, 0, NOW.plusDays(1)));
+        when(redemption.lockLots(3L, List.of(11L))).thenReturn(List.of(lot(11, 0, 0, NOW.plusDays(1))));
 
         assertEquals(409, assertThrows(BusinessException.class,
                 () -> ledger.returnSpent(3, 7, null, 500, "cancel-7", false)).getCode());
-        verify(points, never()).record(any(), any());
-    }
-
-    private MemberPointRedemptionLedger ledgerWithAccountPosting() {
-        doAnswer(call -> {
-            ((MemberPointEntry) call.getArgument(0)).setId(100L);
-            return null;
-        }).when(mapper).insertPointEntry(any());
-        return new MemberPointRedemptionLedger(mapper, redemption, accounts, new MemberPointLedger(mapper, redemption), CLOCK);
+        verify(mapper, never()).insertPointEntry(any());
     }
 
     @Test
@@ -189,20 +196,20 @@ class MemberPointRedemptionLedgerTest {
         when(mapper.pointEntry("POINTS:SPEND:7")).thenReturn(entry(99, 7, 3));
         when(redemption.spendAllocations("POINTS:SPEND:7"))
                 .thenReturn(List.of(new MemberPointRedemptionMapper.SpendAllocation(91L, 11L, 10_000, 0)));
-        when(redemption.debtSources(91L)).thenReturn(List.of(
+        when(redemption.debtSources(List.of(91L))).thenReturn(List.of(
                 new MemberPointRedemptionMapper.DebtSource(201L, 11L, 91L, 10_000, 0, 0)));
-        when(redemption.lockLot(11)).thenReturn(source);
-        var posting = ledgerWithAccountPosting();
+        when(redemption.lockLots(3L, List.of(11L))).thenReturn(List.of(source));
 
         assertAll(
-                () -> assertDoesNotThrow(() -> posting.returnSpent(3, 7, null, 10_000, "cancel-7", false)),
+                () -> assertDoesNotThrow(() -> ledger.returnSpent(3, 7, null, 10_000, "cancel-7", false)),
                 () -> assertEquals(0, account.getAvailablePointUnits()),
                 () -> assertEquals(0, account.getPointDebtUnits()),
                 () -> assertEquals(0, source.getAvailableUnits()),
                 () -> assertEquals(0, source.getSpentUnits()),
                 () -> assertEquals(10_000, source.getReversedUnits()),
                 () -> assertEquals(0, source.getDebtOffsetUnits()),
-                () -> verify(redemption).allocateLinked(100, 11, 91, "RETURN", 1, 10_000),
+                () -> verify(redemption).insertAllocations(eq(100L), argThat(rows ->
+                        rows.contains(new Allocation(11, 91L, "RETURN", 1, 10_000)))),
                 () -> verify(mapper).insertPointEntry(argThat(e -> e.getAvailableDelta() == 0
                         && e.getDebtDelta() == -10_000)));
     }
@@ -219,24 +226,23 @@ class MemberPointRedemptionLedgerTest {
         when(mapper.pointEntry("POINTS:SPEND:7")).thenReturn(entry(99, 7, 3));
         when(redemption.spendAllocations("POINTS:SPEND:7"))
                 .thenReturn(List.of(new MemberPointRedemptionMapper.SpendAllocation(91L, 11L, 10_000, 0)));
-        when(redemption.debtSources(91L)).thenReturn(List.of(
+        when(redemption.debtSources(List.of(91L))).thenReturn(List.of(
                 new MemberPointRedemptionMapper.DebtSource(201L, 11L, 91L, 10_000, 4_000, 0)));
-        when(redemption.debtOffsets(201L)).thenReturn(List.of(
-                new MemberPointRedemptionMapper.DebtOffset(301L, 12L, 4_000, 0, 0)));
-        when(redemption.lockLot(11)).thenReturn(revoked);
-        when(redemption.lockLot(12)).thenReturn(laterEarned);
-        var posting = ledgerWithAccountPosting();
+        when(redemption.debtOffsets(List.of(201L))).thenReturn(List.of(
+                new MemberPointRedemptionMapper.DebtOffset(301L, 12L, 201L, 4_000, 0, 0)));
+        when(redemption.lockLots(3L, List.of(11L, 12L))).thenReturn(List.of(revoked, laterEarned));
 
         assertAll(
-                () -> assertDoesNotThrow(() -> posting.returnSpent(3, 7, null, 10_000, "cancel-7", false)),
+                () -> assertDoesNotThrow(() -> ledger.returnSpent(3, 7, null, 10_000, "cancel-7", false)),
                 () -> assertEquals(4_000, account.getAvailablePointUnits()),
                 () -> assertEquals(0, account.getPointDebtUnits()),
                 () -> assertEquals(10_000, revoked.getReversedUnits()),
                 () -> assertEquals(0, revoked.getAvailableUnits()),
                 () -> assertEquals(4_000, laterEarned.getAvailableUnits()),
                 () -> assertEquals(0, laterEarned.getDebtOffsetUnits()),
-                () -> verify(redemption).allocateLinked(100, 11, 91, "RETURN", 1, 10_000),
-                () -> verify(mapper).updateLot(laterEarned),
+                () -> verify(redemption).insertAllocations(eq(100L), argThat(rows ->
+                        rows.contains(new Allocation(11, 91L, "RETURN", 1, 10_000)))),
+                () -> verify(redemption).updateLots(3L, List.of(revoked, laterEarned)),
                 () -> verify(mapper).insertPointEntry(argThat(e -> e.getAvailableDelta() == 4_000
                         && e.getDebtDelta() == -6_000)));
     }
@@ -250,47 +256,59 @@ class MemberPointRedemptionLedgerTest {
         when(mapper.pointEntry("POINTS:SPEND:7")).thenReturn(entry(99, 7, 3));
         when(redemption.spendAllocations("POINTS:SPEND:7"))
                 .thenReturn(List.of(new MemberPointRedemptionMapper.SpendAllocation(91L, 11L, 6_000, 0)));
-        when(redemption.debtSources(91L)).thenReturn(List.of(
+        when(redemption.debtSources(List.of(91L))).thenReturn(List.of(
                 new MemberPointRedemptionMapper.DebtSource(201L, 11L, 91L, 1_000, 0, 0)));
-        when(redemption.lockLot(11)).thenReturn(source);
-        var posting = ledgerWithAccountPosting();
+        when(redemption.lockLots(3L, List.of(11L))).thenReturn(List.of(source));
 
         assertAll(
-                () -> assertDoesNotThrow(() -> posting.returnSpent(3, 7, null, 3_000, "cancel-7-part", false)),
+                () -> assertDoesNotThrow(() -> ledger.returnSpent(3, 7, null, 3_000, "cancel-7-part", false)),
                 () -> assertEquals(2_000, account.getAvailablePointUnits()),
                 () -> assertEquals(0, account.getPointDebtUnits()),
                 () -> assertEquals(2_000, source.getAvailableUnits()),
                 () -> assertEquals(3_000, source.getSpentUnits()),
                 () -> assertEquals(5_000, source.getReversedUnits()),
                 () -> assertEquals(0, source.getDebtOffsetUnits()),
-                () -> verify(redemption).allocateLinked(100, 11, 91, "RETURN", 1, 3_000),
+                () -> verify(redemption).insertAllocations(eq(100L), argThat(rows ->
+                        rows.contains(new Allocation(11, 91L, "RETURN", 1, 3_000)))),
                 () -> verify(mapper).insertPointEntry(argThat(e -> e.getAvailableDelta() == 2_000
                         && e.getDebtDelta() == -1_000)));
     }
 
     @Test
+    void anotherRefundCanReverseOnlyTheSpendLeftAfterRepayingEarlierDebt() {
+        // 原消费 6000，第一次退款产生欠额 1000，取消兑换退 3000，其中 1000 用于清欠。
+        when(redemption.lotSpends(11L)).thenReturn(List.of(
+                new MemberPointRedemptionMapper.SpendAllocation(91L, 11L, 6_000, 3_000)));
+        when(redemption.debtSources(List.of(91L))).thenReturn(List.of(
+                new MemberPointRedemptionMapper.DebtSource(201L, 11L, 91L, 1_000, 0, 1_000)));
+
+        points.allocateDebtCreate(103, 11, 3_000, 3_000);
+
+        verify(redemption).insertAllocations(103, List.of(new Allocation(11, 91L, "DEBT_CREATE", 1, 3_000)));
+    }
+
+    @Test
     void oneEventSplitsDebtCreationAndLaterOffsetBySourceId() {
-        var posting = new MemberPointLedger(mapper, redemption);
         when(redemption.lotSpends(11L)).thenReturn(List.of(
                 new MemberPointRedemptionMapper.SpendAllocation(91L, 11L, 1_000, 0),
                 new MemberPointRedemptionMapper.SpendAllocation(92L, 11L, 2_000, 0)));
-        posting.allocateDebtCreate(100, 11, 3_000, 3_000);
-        verify(redemption).allocateLinked(100, 11, 91, "DEBT_CREATE", 1, 1_000);
-        verify(redemption).allocateLinked(100, 11, 92, "DEBT_CREATE", 2, 2_000);
+        points.allocateDebtCreate(100, 11, 3_000, 3_000);
+        verify(redemption).insertAllocations(100, List.of(new Allocation(11, 91L, "DEBT_CREATE", 1, 1_000),
+                new Allocation(11, 92L, "DEBT_CREATE", 2, 2_000)));
 
         when(redemption.accountDebts(3L)).thenReturn(List.of(
                 new MemberPointRedemptionMapper.DebtSource(201L, 11L, 91L, 1_000, 0, 0),
                 new MemberPointRedemptionMapper.DebtSource(202L, 11L, 92L, 2_000, 0, 0)));
-        posting.allocateDebtOffset(3, 101, 12, 3_000, 3_000);
-        verify(redemption).allocateLinked(101, 12, 201, "DEBT_OFFSET", 1, 1_000);
-        verify(redemption).allocateLinked(101, 12, 202, "DEBT_OFFSET", 2, 2_000);
+        points.allocateDebtOffset(3, 101, 12, 3_000, 3_000);
+        verify(redemption).insertAllocations(101, List.of(new Allocation(12, 201L, "DEBT_OFFSET", 1, 1_000),
+                new Allocation(12, 202L, "DEBT_OFFSET", 2, 2_000)));
 
         when(redemption.lotDebtOffsets(12L)).thenReturn(List.of(
-                new MemberPointRedemptionMapper.DebtOffset(301L, 12L, 1_000, 0, 0),
-                new MemberPointRedemptionMapper.DebtOffset(302L, 12L, 2_000, 0, 0)));
-        posting.reverseDebtOffsets(102, 12, 3_000, 3_000);
-        verify(redemption).allocateLinked(102, 12, 301, "REVERSE", 1, 1_000);
-        verify(redemption).allocateLinked(102, 12, 302, "REVERSE", 2, 2_000);
+                new MemberPointRedemptionMapper.DebtOffset(301L, 12L, 201L, 1_000, 0, 0),
+                new MemberPointRedemptionMapper.DebtOffset(302L, 12L, 202L, 2_000, 0, 0)));
+        points.reverseDebtOffsets(102, 12, 3_000, 3_000);
+        verify(redemption).insertAllocations(102, List.of(new Allocation(12, 301L, "REVERSE", 1, 1_000),
+                new Allocation(12, 302L, "REVERSE", 2, 2_000)));
     }
 
     @Test
@@ -304,31 +322,26 @@ class MemberPointRedemptionLedgerTest {
         when(redemption.spendAllocations("POINTS:SPEND:7")).thenReturn(
                 List.of(new MemberPointRedemptionMapper.SpendAllocation(91L, 11L, 1_000, 0)),
                 List.of(new MemberPointRedemptionMapper.SpendAllocation(91L, 11L, 1_000, 600)));
-        when(redemption.debtSources(91L)).thenReturn(
+        when(redemption.debtSources(List.of(91L))).thenReturn(
                 List.of(new MemberPointRedemptionMapper.DebtSource(201L, 11L, 91L, 1_000, 400, 0)),
                 List.of(new MemberPointRedemptionMapper.DebtSource(201L, 11L, 91L, 1_000, 400, 600)));
-        when(redemption.debtOffsets(201L)).thenReturn(
-                List.of(new MemberPointRedemptionMapper.DebtOffset(301L, 12L, 400, 0, 0)));
-        when(redemption.lockLot(11L)).thenReturn(revoked);
-        when(redemption.lockLot(12L)).thenReturn(later);
-        var ids = new java.util.concurrent.atomic.AtomicLong(100);
-        doAnswer(call -> {
-            ((MemberPointEntry) call.getArgument(0)).setId(ids.getAndIncrement());
-            return null;
-        }).when(mapper).insertPointEntry(any());
-        var posting = new MemberPointRedemptionLedger(mapper, redemption, accounts,
-                new MemberPointLedger(mapper, redemption), CLOCK);
+        when(redemption.debtOffsets(List.of(201L))).thenReturn(
+                List.of(new MemberPointRedemptionMapper.DebtOffset(301L, 12L, 201L, 400, 0, 0)));
+        when(redemption.lockLots(3L, List.of(11L, 12L))).thenReturn(List.of(revoked, later));
+        when(redemption.lockLots(3L, List.of(11L))).thenReturn(List.of(revoked));
 
-        assertEquals(100, posting.returnSpent(3, 7, null, 600, "first", false));
+        assertEquals(100, ledger.returnSpent(3, 7, null, 600, "first", false));
         assertEquals(0, account.getPointDebtUnits());
         assertEquals(0, account.getAvailablePointUnits());
         assertEquals(400, later.getDebtOffsetUnits());
-        assertEquals(101, posting.returnSpent(3, 7, null, 400, "second", false));
+        assertEquals(101, ledger.returnSpent(3, 7, null, 400, "second", false));
         assertEquals(0, account.getPointDebtUnits());
         assertEquals(400, account.getAvailablePointUnits());
         assertEquals(0, later.getDebtOffsetUnits());
-        verify(redemption).allocateLinked(100, 11, 201, "DEBT_REPAY", 1, 600);
-        verify(redemption).allocateLinked(101, 12, 301, "DEBT_REPAY", 1, 400);
+        verify(redemption).insertAllocations(eq(100L), argThat(rows ->
+                        rows.contains(new Allocation(11, 201L, "DEBT_REPAY", 1, 600))));
+        verify(redemption).insertAllocations(eq(101L), argThat(rows ->
+                        rows.contains(new Allocation(12, 301L, "DEBT_REPAY", 1, 400))));
     }
 
     @Test
@@ -341,14 +354,13 @@ class MemberPointRedemptionLedgerTest {
         when(mapper.pointEntry("POINTS:SPEND:7")).thenReturn(entry(99, 7, 3));
         when(redemption.spendAllocations("POINTS:SPEND:7")).thenReturn(
                 List.of(new MemberPointRedemptionMapper.SpendAllocation(91L, 11L, 1_000, 0)));
-        when(redemption.debtSources(91L)).thenReturn(List.of(
+        when(redemption.debtSources(List.of(91L))).thenReturn(List.of(
                 new MemberPointRedemptionMapper.DebtSource(201L, 11L, 91L, 1_000, 400, 0)));
-        when(redemption.debtOffsets(201L)).thenReturn(List.of(
-                new MemberPointRedemptionMapper.DebtOffset(301L, 12L, 400, 0, 0)));
-        when(redemption.lockLot(11L)).thenReturn(revoked);
-        when(redemption.lockLot(12L)).thenReturn(later);
+        when(redemption.debtOffsets(List.of(201L))).thenReturn(List.of(
+                new MemberPointRedemptionMapper.DebtOffset(301L, 12L, 201L, 400, 0, 0)));
+        when(redemption.lockLots(3L, List.of(11L, 12L))).thenReturn(List.of(revoked, later));
 
-        ledgerWithAccountPosting().returnSpent(3, 7, null, 1_000, "expired-later", false);
+        ledger.returnSpent(3, 7, null, 1_000, "expired-later", false);
 
         assertEquals(0, account.getAvailablePointUnits());
         assertEquals(0, account.getPointDebtUnits());
@@ -366,15 +378,16 @@ class MemberPointRedemptionLedgerTest {
         when(redemption.spendAllocations("POINTS:SPEND:7")).thenReturn(List.of(
                 new MemberPointRedemptionMapper.SpendAllocation(91L, 11L, 100, 0),
                 new MemberPointRedemptionMapper.SpendAllocation(92L, 11L, 100, 0)));
-        when(redemption.lockLot(11L)).thenReturn(source);
+        when(redemption.lockLots(3L, List.of(11L))).thenReturn(List.of(source));
 
-        ledgerWithAccountPosting().returnSpent(3, 7, null, 200, "both", false);
+        ledger.returnSpent(3, 7, null, 200, "both", false);
 
         assertEquals(200, account.getAvailablePointUnits());
         assertEquals(200, source.getAvailableUnits());
         assertEquals(0, source.getSpentUnits());
-        verify(redemption).allocateLinked(100, 11, 91, "RETURN", 1, 100);
-        verify(redemption).allocateLinked(100, 11, 92, "RETURN", 2, 100);
+        verify(redemption).insertAllocations(100, List.of(new Allocation(11, 91L, "RETURN", 1, 100),
+                new Allocation(11, 92L, "RETURN", 2, 100)));
+        verify(redemption).updateLots(3L, List.of(source));
     }
 
     @Test
@@ -387,33 +400,33 @@ class MemberPointRedemptionLedgerTest {
         when(mapper.pointEntry("POINTS:SPEND:7")).thenReturn(entry(99, 7, 3));
         when(redemption.spendAllocations("POINTS:SPEND:7")).thenReturn(List.of(
                 new MemberPointRedemptionMapper.SpendAllocation(91L, 11L, 1_000, 0)));
-        when(redemption.debtSources(91L)).thenReturn(List.of(
+        when(redemption.debtSources(List.of(91L))).thenReturn(List.of(
                 new MemberPointRedemptionMapper.DebtSource(201L, 11L, 91L, 1_000, 0, 0)));
-        when(redemption.debtOffsets(201L)).thenReturn(List.of(
-                new MemberPointRedemptionMapper.DebtOffset(301L, 12L, 400, 0, 400)));
-        when(redemption.lockLot(11L)).thenReturn(revoked);
+        when(redemption.debtOffsets(List.of(201L))).thenReturn(List.of(
+                new MemberPointRedemptionMapper.DebtOffset(301L, 12L, 201L, 400, 0, 400)));
+        when(redemption.lockLots(3L, List.of(11L))).thenReturn(List.of(revoked));
 
-        ledgerWithAccountPosting().returnSpent(3, 7, null, 1_000, "after-later-refund", false);
+        ledger.returnSpent(3, 7, null, 1_000, "after-later-refund", false);
 
         assertEquals(0, account.getPointDebtUnits());
         assertEquals(0, account.getAvailablePointUnits());
         assertEquals(0, later.getAvailableUnits());
         assertEquals(400, later.getReversedUnits());
-        verify(redemption, never()).lockLot(12L);
-        verify(redemption).allocateLinked(100, 11, 201, "DEBT_REPAY", 1, 1_000);
+        verify(redemption).lockLots(3L, List.of(11L));
+        verify(redemption).insertAllocations(eq(100L), argThat(rows ->
+                        rows.contains(new Allocation(11, 201L, "DEBT_REPAY", 1, 1_000))));
     }
 
     @Test
     void historicalDebtWithoutSpendSourceRequiresReviewInsteadOfGuessing() {
-        var posting = new MemberPointLedger(mapper, redemption);
         when(redemption.accountDebts(3L)).thenReturn(List.of(
                 new MemberPointRedemptionMapper.DebtSource(201L, 11L, null, 100, 0, 0)));
 
         var failure = assertThrows(BusinessException.class,
-                () -> posting.allocateDebtOffset(3, 101, 12, 100, 100));
+                () -> points.allocateDebtOffset(3, 101, 12, 100, 100));
         assertEquals(409, failure.getCode());
         assertEquals("POINT_PROVENANCE_REQUIRES_REVIEW",
                 ((java.util.Map<?, ?>) failure.getData()).get("reason"));
-        verify(redemption, never()).allocateLinked(anyLong(), anyLong(), anyLong(), anyString(), anyInt(), anyLong());
+        verify(redemption, never()).insertAllocations(anyLong(), anyList());
     }
 }

@@ -1,6 +1,6 @@
 # shiwushop · 拾物商城
 
-Java 21、Spring Boot 4.1.1、MyBatis-Plus、MySQL 8 构建的模块化商城后端。Redis 承载会话、风控与缓存；OpenSearch 提供商品发现与搜索；RocketMQ 承载物流定时消息。本仓库不包含前端。
+Java 21、Spring Boot 4.1.1、MyBatis-Plus、MySQL 8 构建的模块化商城后端。MySQL 提供商品发现与搜索，Redis 承载会话、风控与缓存，RocketMQ 承载物流定时消息。本仓库不包含前端。
 
 当前分支为开发快照。2026-11-08 发布前检查发现 `LocalSimulationGateway` 跨域引用交易 Mapper、形成业务域循环，两项架构测试尚未通过；完整真实依赖回归尚未完成。本次代码归档不代表生产验收通过。
 
@@ -22,7 +22,7 @@ Java 21、Spring Boot 4.1.1、MyBatis-Plus、MySQL 8 构建的模块化商城后
 | --- | --- |
 | `shiwushop-common` | 公共结果、异常、权限契约、隐私加密和日志基础 |
 | `shiwushop-core` | 业务服务、状态及持久化，不依赖 Servlet/Web 入口 |
-| `shiwushop-search` | OpenSearch 查询、游标和搜索 outbox 消费 |
+| `shiwushop-search` | MySQL 商品发现、搜索建议和签名游标 |
 | `shiwushop-app` | Spring Boot 启动、HTTP、安全与 Session、渠道适配和测试宿主 |
 
 数据库使用 [Flyway V1—V42](shiwushop-core/src/main/resources/db/migration)；[建库脚本](deploy/sql/create_database.sql)只创建空库，不导入用户或商品数据。已执行的迁移不得修改或重编号。
@@ -37,7 +37,7 @@ mvn -B -DskipTests package
 
 `-DskipTests` 仅用于打包，不代表测试通过。启动制品为 `shiwushop-app/target/shiwushop-app-1.0-SNAPSHOT.jar`。
 
-通过环境变量或不入库的 `local-data/application-local.yml` 配置数据库、Redis、稳定的隐私加密密钥及短信索引密钥。不要将真实密码、AccessKey、私钥或 Cookie 放入源码。会员/营销使用 `SHOP_MEMBER_ENABLED`、`SHOP_MARKETING_ENABLED`；开启会员时须设置固定的 `SHOP_MEMBER_REWARD_START_AT`，不要在每次启动时改成当前时间。OpenSearch 查询与同步分别由 `SHOP_SEARCH_DISCOVERY_ENABLED`、`SHOP_SEARCH_WORKER_ENABLED` 控制。
+通过环境变量或不入库的 `local-data/application-local.yml` 配置数据库、Redis、稳定的隐私加密密钥及短信索引密钥。不要将真实密码、AccessKey、私钥或 Cookie 放入源码。会员/营销使用 `SHOP_MEMBER_ENABLED`、`SHOP_MARKETING_ENABLED`。开启会员时须设置固定的 `SHOP_MEMBER_REWARD_START_AT`。Flyway V45 创建商品、品牌和店铺的中文全文索引，MySQL 使用默认 `ngram_token_size=2`。多实例设置相同的 `SHOP_SEARCH_CURSOR_SECRET`，密钥长度至少 32 字节。
 
 物流使用官方 `RocketMQTemplate` 和 Remoting 客户端，连接 `SHOP_SHIPMENT_ROCKET_NAME_SERVER`，不是 Proxy gRPC 地址。须核验 Broker timer、至少24小时定时上限、Topic 和消费者组后，才为本次启动设置 `SHOP_SHIPMENT_ROCKET_PREFLIGHT_VERIFIED=true`。保留数据库到期补偿及消息幂等。
 

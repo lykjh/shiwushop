@@ -3,7 +3,10 @@ package com.shiwushop.integration.marketing;
 import com.shiwushop.support.CommerceFixture;
 import com.shiwushop.support.HttpAccountClient;
 import com.shiwushop.support.TestAccounts;
+import com.shiwushop.marketing.dto.ActivityDecision;
+import com.shiwushop.marketing.dto.ActivityDraft;
 import com.shiwushop.marketing.service.MarketingActivityService;
+import com.shiwushop.marketing.vo.ActivityAdminVO;
 import com.shiwushop.marketing.mapper.MarketingActivityMapper;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.junit.jupiter.api.*;
@@ -12,6 +15,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 import java.net.http.HttpResponse;
@@ -34,11 +39,13 @@ class MarketingActivityHttpTest {
     JdbcTemplate jdbc;
     @Autowired
     MarketingActivityService activities;
+    @Autowired
+    PlatformTransactionManager transactions;
     @MockitoSpyBean
     MarketingActivityMapper mapper;
     CommerceFixture fixture;
     HttpAccountClient adminClient, reviewerClient;
-    TestAccounts.Account admin;
+    TestAccounts.Account admin, reviewer;
     final ObjectMapper json = new ObjectMapper();
     String merchantRoot;
 
@@ -51,7 +58,8 @@ class MarketingActivityHttpTest {
         fixture = new CommerceFixture(jdbc, base);
         admin = new TestAccounts(jdbc).create("ADMIN", "Shop123!");
         adminClient = CommerceFixture.login(base, admin);
-        reviewerClient = CommerceFixture.login(base, new TestAccounts(jdbc).create("ADMIN", "Shop123!"));
+        reviewer = new TestAccounts(jdbc).create("ADMIN", "Shop123!");
+        reviewerClient = CommerceFixture.login(base, reviewer);
         merchantRoot = "/merchant/shops/" + fixture.catalog.shop + "/marketing";
     }
 
@@ -128,6 +136,164 @@ class MarketingActivityHttpTest {
                 Map.of("platformShareBp", 0, "merchantBudgetAmount", 100, "reason", "确认本期承担"), true,
                 Map.of("If-Match", latest(id)));
         assertEquals(200, response.statusCode(), response.body());
+    }
+
+    @Test
+    void pagesMatchDetailsWithoutLockingActivitiesOrReadingPerRow() throws Exception {
+        long shop = fixture.catalog.shop;
+        long merchant = fixture.catalog.merchant.id();
+        var expected = new ArrayList<ActivityAdminVO>();
+        for (int i = 0; i < 21; i++) {
+            var body = draft();
+            if (i == 18 || i == 19) {
+                body.put("scopes", List.of(Map.of("skuId", fixture.sku, "scopeRole", "SALE")));
+                body.put("budgetProposals", List.of(Map.of("party", "PLATFORM", "budgetAmount", 100),
+                        Map.of("party", "MERCHANT", "shopId", shop, "budgetAmount", 100, "platformShareBp", 5000)));
+            }
+            if (i == 18) {
+                body.put("type", "FULL_REDUCTION");
+                body.put("tiers", List.of(Map.of("thresholdAmount", 15, "reductionAmount", 3),
+                        Map.of("thresholdAmount", 30, "reductionAmount", 8)));
+            }
+            if (i == 19) {
+                body.put("type", "COUPON");
+                body.put("couponRule", Map.of("faceAmount", 5, "thresholdAmount", 15, "issueLimit", 10,
+                        "perUserLimit", 1, "claimEndAt", "2035-12-01T00:00:00+08:00", "validityDays", 30,
+                        "grantMode", "CLAIM"));
+            }
+            long activity = id(create(body, "page-" + i));
+            if (i == 20)
+                agree(activity);
+            expected.addFirst(activities.detail(merchant, shop, activity).activity());
+        }
+        var tx = new TransactionTemplate(transactions);
+        int reads = tx.execute(status -> {
+            long before = selectCount();
+            var page = activities.list(merchant, shop, null, 20, null, null, null);
+            int total = (int) (selectCount() - before);
+            assertEquals(expected.subList(0, 20), page.items());
+            assertTrue(page.hasMore());
+            assertEquals(expected.get(19).id(), page.nextCursor());
+            return total;
+        });
+        System.out.printf("SQL marketing page 20 activities=%d%n", reads);
+        assertTrue(reads > 0 && reads <= 8, "商家 20 条活动 SELECT 次数 " + reads);
+        var last = activities.list(merchant, shop, expected.get(19).id(), 20, null, null, null);
+        assertEquals(List.of(expected.getLast()), last.items());
+        assertFalse(last.hasMore());
+        assertNull(last.nextCursor());
+        assertTrue(activities.list(merchant, shop, expected.getLast().id(), 20, null, null, null).items().isEmpty());
+
+        // 模拟编辑者持有未提交的活动锁。另一个连接应立即看到完整的旧版本。
+        var newest = expected.getFirst();
+        try (var connection = jdbc.getDataSource().getConnection();
+             var statement = connection.prepareStatement("UPDATE marketing_activities SET name=? WHERE id=?")) {
+            connection.setAutoCommit(false);
+            statement.setString(1, "未提交的活动名称");
+            statement.setLong(2, newest.id());
+            assertEquals(1, statement.executeUpdate());
+            try (var executor = Executors.newSingleThreadExecutor()) {
+                try {
+                    var read = executor.submit(() -> activities.list(admin.id(), null, null, 1,
+                            null, null, newest.activityCode()));
+                    assertEquals(List.of(newest), read.get(4, TimeUnit.SECONDS).items());
+                } finally {
+                    connection.rollback();
+                }
+            }
+        }
+    }
+
+    private long selectCount() {
+        return jdbc.queryForObject("SHOW SESSION STATUS LIKE 'Com_select'", (rs, row) -> rs.getLong(2));
+    }
+
+    @Test
+    void creationAndApprovalKeepDistinctMemberPricesWithBoundedDatabaseWork() throws Exception {
+        var one = memberActivity(1);
+        var hundred = memberActivity(100);
+        System.out.printf("SQL marketing 1/100 SKUs create=%d/%d approve=%d/%d%n",
+                one.create(), hundred.create(), one.approve(), hundred.approve());
+        assertAll(
+                () -> assertTrue(one.create() > 0 && hundred.create() <= one.create() + 2, hundred.toString()),
+                () -> assertTrue(one.approve() > 0 && hundred.approve() <= one.approve() + 2, hundred.toString()));
+    }
+
+    private record Work(long id, int create, int approve) {}
+
+    private Work memberActivity(int size) throws Exception {
+        var body = draft();
+        body.put("type", "MEMBER_PRICE");
+        var scopes = new ArrayList<Map<String, Object>>();
+        for (int i = 0; i < size; i++) {
+            long product = fixture.catalog.product("云南小粒咖啡 " + (250 + i) + "g", "ON_SALE", "129.90", 20);
+            scopes.add(Map.of("skuId", fixture.catalog.sku(product), "scopeRole", "SALE",
+                    "memberPrices", Map.of("SILVER", 20 + i, "GOLD", 18 + i, "PLATINUM", 16 + i)));
+        }
+        body.put("scopes", scopes.reversed());
+        var draft = json.convertValue(body, ActivityDraft.class);
+        var tx = new TransactionTemplate(transactions);
+        var created = tx.execute(status -> {
+            int before = statements();
+            long id = activities.create(admin.id(), null, "member-" + size, draft).activity().id();
+            return new Work(id, statements() - before, 0);
+        });
+        long id = created.id();
+        agree(id);
+        var submit = adminClient.request("POST", "/admin/marketing/activities/" + id + "/submit", null,
+                true, Map.of("If-Match", latest(id)));
+        assertEquals(200, submit.statusCode(), submit.body());
+        return tx.execute(status -> {
+            int before = statements();
+            var approved = activities.decide(reviewer.id(), id, etag(submit), new ActivityDecision("APPROVE", "核对通过"));
+            int queries = statements() - before;
+            assertEquals("APPROVED", approved.activity().status());
+            assertEquals(size, approved.activity().scopes().size());
+            for (int i = 0; i < size; i++) {
+                var expected = draft.scopes().get(i);
+                var saved = approved.activity().scopes().get(i).draft();
+                assertEquals(expected.skuId(), saved.skuId());
+                assertEquals(0, expected.memberPrices().silver().compareTo(saved.memberPrices().silver()));
+                assertEquals(0, expected.memberPrices().gold().compareTo(saved.memberPrices().gold()));
+                assertEquals(0, expected.memberPrices().platinum().compareTo(saved.memberPrices().platinum()));
+            }
+            return new Work(id, created.create(), queries);
+        });
+    }
+
+    private int statements() {
+        return jdbc.queryForList("""
+                SHOW SESSION STATUS WHERE Variable_name IN ('Com_select','Com_insert','Com_update','Com_update_multi')
+                """).stream().mapToInt(row -> Integer.parseInt(row.get("Value").toString())).sum();
+    }
+
+    @Test
+    void giftTiersKeepTheirGiftRowAcrossAnEditWhenSaleAndGiftShareASku() throws Exception {
+        long first = fixture.sku;
+        long other = fixture.catalog.sku(fixture.catalog.product("手冲滤纸", "ON_SALE", "12.90", 10));
+        var sale = Map.of("skuId", first, "scopeRole", "SALE");
+        var gift = Map.of("skuId", first, "scopeRole", "GIFT", "unitCostAmount", 8);
+        var paper = Map.of("skuId", other, "scopeRole", "GIFT", "unitCostAmount", 3);
+        var body = draft();
+        body.put("type", "FULL_GIFT");
+        body.put("scopes", List.of(sale, paper, gift));
+        body.put("tiers", List.of(
+                Map.of("thresholdAmount", 20, "giftSkuId", other, "giftQuantity", 1),
+                Map.of("thresholdAmount", 40, "giftSkuId", first, "giftQuantity", 2)));
+        long id = id(create(body, "two-gifts"));
+        for (var order : List.of(List.of(paper, gift, sale), List.of(sale, gift, paper))) {
+            var current = activities.detail(admin.id(), null, id);
+            var tiers = current.activity().tiers();
+            assertEquals(List.of(other, first), tiers.stream().map(t -> t.giftSkuId()).toList());
+            assertEquals(List.of(1, 2), tiers.stream().map(t -> t.giftQuantity()).toList());
+            assertEquals(2, count("""
+                    SELECT COUNT(*) FROM marketing_threshold_tiers t
+                    JOIN marketing_activity_skus s ON s.id=t.gift_activity_sku_id
+                    WHERE t.activity_id=? AND s.activity_id=t.activity_id AND s.scope_role='GIFT'
+                    """, id));
+            body.put("scopes", order);
+            activities.edit(admin.id(), null, id, current.etag(), json.convertValue(body, ActivityDraft.class));
+        }
     }
 
     @Test
@@ -295,10 +461,27 @@ class MarketingActivityHttpTest {
         var resumed = adminClient.request("POST", path + "/resume", Map.of("reason", "核对完成"), true,
                 Map.of("If-Match", etag(paused)));
         assertEquals(200, resumed.statusCode(), resumed.body());
+        doReturn(List.of()).when(mapper).due(any());
         jdbc.update("UPDATE marketing_activities SET end_at='2020-01-02' WHERE id=?", activity);
+        var expired = adminClient.get(path);
+        assertEquals("ENDED", json.readTree(expired.body()).path("data").path("status").asString());
+        var merchantExpired = fixture.merchantClient.get(merchantRoot + "/activities/" + activity);
+        assertEquals("ENDED", json.readTree(merchantExpired.body()).path("data").path("status").asString());
+        var filter = "?type=LIMITED_PRICE&activityCode="
+                + json.readTree(expired.body()).path("data").path("activityCode").asString();
+        var ended = adminClient.get("/admin/marketing/activities" + filter + "&status=ENDED");
+        assertEquals(activity, json.readTree(ended.body()).path("data").path("items").path(0).path("id").asLong());
+        var running = fixture.merchantClient.get(merchantRoot + "/activities" + filter + "&status=RUNNING");
+        assertEquals(200, running.statusCode(), running.body());
+        assertEquals(0, json.readTree(running.body()).path("data").path("items").size());
+        assertEquals(409, adminClient.request("POST", path + "/pause", pauseReason, true,
+                Map.of("If-Match", etag(expired))).statusCode());
+        assertEquals("RUNNING", jdbc.queryForObject("SELECT status FROM marketing_activities WHERE id=?",
+                String.class, activity));
         activities.advance(activity);
         activities.advance(activity);
         assertEquals("ENDED", json.readTree(adminClient.get(path).body()).path("data").path("status").asString());
+        assertEquals(etag(expired), latest(activity));
         assertEquals(1,
                 count("SELECT COUNT(*) FROM audit_events WHERE target_id=? AND action='ACTIVITY_ENDED_FROM_RUNNING'",
                         activity));

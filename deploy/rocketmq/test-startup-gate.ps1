@@ -5,7 +5,7 @@ $evidence='logs/rocketmq/startup-gate-'+(Get-Date -Format 'yyyyMMdd-HHmmss')
 New-Item -ItemType Directory -Force $evidence | Out-Null
 if(Get-NetTCPConnection -LocalPort 28101,28102,28111,28112,29909 -State Listen -ErrorAction SilentlyContinue){throw '启动门禁测试需要独占本任务测试端口'}
 $admin=@('compose','-f','deploy/rocketmq/compose.yml','exec','-T','-e','JAVA_OPT_EXT=-Xms64m -Xmx128m','broker','sh','/opt/rocketmq/bin/mqadmin','updateBrokerConfig','-n','namesrv:9876','-b','broker:29911')
-foreach($case in @(@{name='timer';key='timerWheelEnable';bad='false';good='true'},@{name='broker-limit';key='timerMaxDelaySec';bad='82800';good='86400'})) {
+foreach($case in @(@{name='timer';key='timerWheelEnable';bad='false';good='true'},@{name='broker-limit';key='timerMaxDelaySec';bad='259199';good='259200'})) {
     try {
         $result=& docker @admin -k $case.key -v $case.bad 2>&1
         $result | Set-Content "$evidence/$($case.name)-set.log"
@@ -33,7 +33,6 @@ $arguments=@('-Dfile.encoding=UTF-8','-Duser.timezone=Asia/Shanghai','-Xmx512m',
     '--spring.data.redis.port=26379',
     '--shop.privacy.key-v1-base64=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
     '--shop.sms.lookup-key-base64=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
-    '--shop.search.discovery-enabled=false','--shop.search.worker-enabled=false',
     '--shop.alipay.app-id=','--shop.alipay.seller-id=','--shop.alipay.private-key-path=','--shop.alipay.public-key=',
     '--shop.shipment.rocket-enabled=true',
     '--shop.shipment.rocket-publisher-enabled=false','--shop.shipment.expiry-enabled=false',

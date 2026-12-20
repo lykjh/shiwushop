@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.shiwushop.trade.mapper.order.OrderItemMapper">
+    <insert id="insertSaleItems">
+        INSERT INTO order_items (order_id, sku_id, product_name, sku_spec, quantity, unit_price,
+                                 original_unit_price, discount_amount, payable_amount)
+        VALUES
+        <foreach collection="items" item="item" separator=",">
+            (#{item.orderId}, #{item.skuId}, #{item.productName}, #{item.skuSpec}, #{item.quantity},
+             #{item.unitPrice}, #{item.originalUnitPrice}, #{item.discountAmount}, #{item.payableAmount})
+        </foreach>
+    </insert>
+
     <select id="selectForOrder" resultType="com.shiwushop.trade.entity.order.OrderItem">
         SELECT item.id, item.order_id AS orderId, item.sku_id AS skuId,
                sku.product_id AS productId, item.product_name AS productName,

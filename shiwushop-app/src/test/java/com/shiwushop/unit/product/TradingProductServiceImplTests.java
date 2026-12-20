@@ -2,7 +2,7 @@ package com.shiwushop.unit.product;
 
 import com.shiwushop.common.BusinessException;
 import com.shiwushop.merchant.service.ShopService;
-import com.shiwushop.product.entity.product.ProductOptionValue;
+import com.shiwushop.product.vo.query.product.SkuOptionValueRow;
 import com.shiwushop.product.entity.product.Product;
 import com.shiwushop.product.entity.product.Sku;
 import com.shiwushop.product.entity.status.ProductStatus;
@@ -24,15 +24,14 @@ class TradingProductServiceImplTests {
     final ShopService shops = mock(ShopService.class);
     final CategoryMapper categories = mock(CategoryMapper.class);
     final SkuOptionValueMapper skuValues = mock(SkuOptionValueMapper.class);
-    final ProductOptionValueMapper values = mock(ProductOptionValueMapper.class);
     final CategoryService categoryService = mock(CategoryService.class);
     final TradingProductServiceImpl service = new TradingProductServiceImpl(skus, products, shops,
-            categories, skuValues, values, categoryService);
+            categories, skuValues, categoryService, java.time.Clock.systemUTC());
 
     @Test
     void emptyCartDoesNotReadAnyCatalogTables() {
         assertTrue(service.cartProducts(Map.of()).isEmpty());
-        verifyNoInteractions(skus, products, shops, categories, skuValues, values, categoryService);
+        verifyNoInteractions(skus, products, shops, categories, skuValues, categoryService);
     }
 
     @Test
@@ -47,18 +46,31 @@ class TradingProductServiceImplTests {
     }
 
     @Test
-    void optionNamesKeepStoredOrderAndIgnoreDeletedValues() {
-        ProductOptionValue red = new ProductOptionValue();
-        red.setValueName("红色");
-        when(skuValues.selectValueIds(7L)).thenReturn(List.of(4L, 3L));
-        when(values.selectById(4L)).thenReturn(red);
-        assertEquals(List.of("红色"), service.optionNames(7L));
+    void optionNamesKeepOptionOrderEvenWhenValueIdsAreReversed() {
+        SkuOptionValueRow first = new SkuOptionValueRow();
+        first.setValueId(4L);
+        first.setValueName("红色");
+        SkuOptionValueRow next = new SkuOptionValueRow();
+        next.setValueId(3L);
+        next.setValueName("大号");
+        when(skuValues.selectSkuValues(List.of(7L))).thenReturn(List.of(first, next));
+        assertEquals(List.of("红色", "大号"), service.optionNames(7L));
     }
 
     @Test
     void checkoutUsesTheSkuRowLockRatherThanAnUnlockedRead() {
         service.lockSku(7L);
         verify(skus).selectForUpdate(7L);
+        verify(skus, never()).selectById(7L);
+    }
+
+    @Test
+    void flashCheckoutCanShareTheSkuWithoutAnExclusiveOrSnapshotRead() {
+        Sku sku = new Sku();
+        when(skus.selectForShare(7L)).thenReturn(sku);
+        assertSame(sku, service.shareSku(7L));
+        verify(skus).selectForShare(7L);
+        verify(skus, never()).selectForUpdate(7L);
         verify(skus, never()).selectById(7L);
     }
 
@@ -90,6 +102,27 @@ class TradingProductServiceImplTests {
         product.setStatus(ProductStatus.ON_SALE);
         assertSame(product, service.requireMarketableProductForUpdate(9L, 8L));
         verify(products, times(4)).selectForUpdate(8L);
+        verify(products, never()).selectById(8L);
+        verifyNoInteractions(skus);
+    }
+
+    @Test
+    void sharedProductReadStillChecksExistenceOwnershipAndSaleStatus() {
+        Product product = new Product();
+        product.setShopId(9L);
+        product.setStatus(ProductStatus.OFF_SALE);
+        when(products.selectForShare(8L)).thenReturn(null, product, product, product);
+
+        assertEquals(404, assertThrows(BusinessException.class,
+                () -> service.requireMarketableProductForShare(9L, 8L)).getCode());
+        assertEquals(404, assertThrows(BusinessException.class,
+                () -> service.requireMarketableProductForShare(10L, 8L)).getCode());
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> service.requireMarketableProductForShare(9L, 8L)).getCode());
+        product.setStatus(ProductStatus.ON_SALE);
+        assertSame(product, service.requireMarketableProductForShare(9L, 8L));
+        verify(products, times(4)).selectForShare(8L);
+        verify(products, never()).selectForUpdate(8L);
         verify(products, never()).selectById(8L);
         verifyNoInteractions(skus);
     }

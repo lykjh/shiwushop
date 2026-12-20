@@ -1,8 +1,16 @@
 package com.shiwushop.unit.architecture;
 
+import com.sun.source.tree.MemberSelectTree;
+import com.sun.source.util.JavacTask;
+import com.sun.source.util.TreeScanner;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.stereotype.Service;
+import org.springframework.web.bind.annotation.RestController;
 
+import javax.tools.ToolProvider;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
@@ -10,7 +18,7 @@ import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 跨四个 Maven 工程检查原有六个业务域，迁移不放宽原来的业务约束。 */
+/** 跨四个 Maven 工程检查业务域之间的依赖，迁移不放宽原来的业务约束。 */
 class ModuleBoundaryTests {
     static final Path PROJECT = Path.of(System.getProperty("shiwushop.project-root",
             Files.isDirectory(Path.of("shiwushop-core")) ? "." : "..")).toAbsolutePath().normalize();
@@ -18,7 +26,38 @@ class ModuleBoundaryTests {
             "shiwushop-app");
     private static final Set<String> MODULES = Set.of("user", "merchant", "product", "trade", "payment", "aftersale",
             "member", "marketing", "common");
-    private static final Pattern IMPORT = Pattern.compile("import (?:static )?(com\\.shiwushop\\.[^;]+);");
+    private static final Map<Path, Set<String>> REFERENCES = new HashMap<>();
+
+    /** 同时覆盖 import 和方法/字段中的全限定类型，忽略注释、SQL 和字符串中的类名。 */
+    @BeforeAll
+    static void collectReferences() throws IOException {
+        var compiler = ToolProvider.getSystemJavaCompiler();
+        try (var files = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
+            var sources = files.getJavaFileObjectsFromPaths(productionFiles());
+            var task = (JavacTask) compiler.getTask(null, files, null, List.of("-proc:none"), null, sources);
+            var scanner = new TreeScanner<Void, Set<String>>() {
+                @Override
+                public Void visitMemberSelect(MemberSelectTree node, Set<String> targets) {
+                    if (Character.isUpperCase(node.getIdentifier().charAt(0)) || node.getIdentifier().contentEquals("*")) {
+                        String name = node.toString();
+                        if (name.startsWith("com.shiwushop.") && name.matches("[a-z0-9_.]+\\.(?:[A-Z]\\w*|\\*)")) {
+                            targets.add(name);
+                            return null;
+                        }
+                    }
+                    return super.visitMemberSelect(node, targets);
+                }
+            };
+            for (var unit : task.parse()) {
+                Path file = Path.of(unit.getSourceFile().toUri());
+                Set<String> targets = new HashSet<>();
+                scanner.scan(unit.getImports(), targets);
+                scanner.scan(unit.getTypeDecls(), targets);
+                REFERENCES.put(file, targets);
+            }
+        }
+        assertEquals(productionFiles().size(), REFERENCES.size());
+    }
 
     /** 文件清单供各项检查复用，工程缺失时直接失败，避免空扫描误报通过。 */
     static List<Path> productionFiles() throws IOException {
@@ -55,9 +94,8 @@ class ModuleBoundaryTests {
             if (declaration.group(1).equals("com.shiwushop"))
                 continue;
             String owner = declaration.group(1).split("\\.")[2];
-            var imports = IMPORT.matcher(Files.readString(file));
-            while (imports.find()) {
-                String target = imports.group(1), dependency = target.split("\\.")[2];
+            for (String target : REFERENCES.get(file)) {
+                String dependency = target.split("\\.")[2];
                 if (owner.equals(dependency) || dependency.equals("common"))
                     continue;
                 assertNotEquals("common", owner, file + " common 反向引用业务模块: " + target);
@@ -65,6 +103,26 @@ class ModuleBoundaryTests {
                         file + " 跨业务域访问实现: " + target);
                 if (target.contains(".service."))
                     assertTrue(Class.forName(target).isInterface(), file + " 应依赖业务接口: " + target);
+            }
+        }
+    }
+
+    @Test
+    void restControllersUseServiceInterfaces() throws Exception {
+        var packageDeclaration = Pattern.compile("package ([^;]+);");
+        for (Path file : productionFiles()) {
+            String name = file.getFileName().toString();
+            if (!name.endsWith("Controller.java"))
+                continue;
+            var declaration = packageDeclaration.matcher(Files.readString(file));
+            assertTrue(declaration.find(), file.toString());
+            Class<?> type = Class.forName(declaration.group(1) + "." + name.substring(0, name.length() - 5));
+            if (!type.isAnnotationPresent(RestController.class))
+                continue;
+            for (var field : type.getDeclaredFields()) {
+                Class<?> dependency = field.getType();
+                assertTrue(dependency.isInterface() || !dependency.isAnnotationPresent(Service.class),
+                        () -> type.getSimpleName() + " 应依赖 Service 接口: " + dependency.getName());
             }
         }
     }
@@ -80,9 +138,8 @@ class ModuleBoundaryTests {
             if (declaration.group(1).equals("com.shiwushop"))
                 continue;
             String owner = declaration.group(1).split("\\.")[2];
-            var imports = IMPORT.matcher(Files.readString(file));
-            while (imports.find()) {
-                String dependency = imports.group(1).split("\\.")[2];
+            for (String target : REFERENCES.get(file)) {
+                String dependency = target.split("\\.")[2];
                 if (!owner.equals(dependency))
                     edges.get(owner).add(dependency);
             }

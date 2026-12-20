@@ -16,6 +16,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import jakarta.servlet.http.Cookie;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.TestPropertySource;
@@ -64,6 +66,8 @@ class MediaSecurityTests {
     private MediaOrphanCleanup orphanCleanup;
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired
+    private PlatformTransactionManager transactions;
     private final List<Long> userIds = new ArrayList<>();
     private final List<Long> mediaIds = new ArrayList<>();
     private final List<Long> productIds = new ArrayList<>();
@@ -193,10 +197,26 @@ class MediaSecurityTests {
                 userIds.getFirst(), retainedKey, retainedKey);
         mediaIds.add(jdbc.queryForObject("SELECT id FROM media_assets WHERE storage_key=?", Long.class, retainedKey));
 
-        orphanCleanup.clean();
-
+        var oldFiles = new ArrayList<Path>();
+        for (int i = 0; i < 511; i++) {
+            Path path = Files.writeString(root.resolve(UUID.randomUUID() + ".jpg"), "orphan");
+            Files.setLastModifiedTime(path, old);
+            oldFiles.add(path);
+        }
+        var selects = new TransactionTemplate(transactions).execute(tx -> {
+            int before = selectCount();
+            orphanCleanup.clean();
+            return selectCount() - before;
+        });
         assertTrue(Files.exists(retained));
         assertFalse(Files.exists(orphan));
+        assertTrue(oldFiles.stream().noneMatch(Files::exists));
+        System.out.printf("513-image cleanup SELECTs=%d%n", selects);
+        assertTrue(selects > 0 && selects <= 4);
+    }
+
+    private int selectCount() {
+        return jdbc.queryForObject("SHOW SESSION STATUS LIKE 'Com_select'", (r, n) -> r.getInt(2));
     }
 
     private Cookie account() throws Exception {

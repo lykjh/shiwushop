@@ -1,20 +1,39 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.shiwushop.aftersale.mapper.AfterSaleItemMapper">
+    <select id="refundedQuantitiesForUpdate"
+            resultType="com.shiwushop.aftersale.mapper.AfterSaleItemMapper$RefundedQuantity">
+        SELECT refunded.order_item_id, SUM(refunded.quantity) AS quantity
+        FROM after_sale_items refunded
+        JOIN after_sale_cases sale ON sale.id = refunded.case_id AND sale.status = 'REFUNDED'
+        WHERE refunded.order_item_id IN (
+            SELECT current_line.order_item_id FROM after_sale_items current_line WHERE current_line.case_id = #{caseId}
+        )
+        GROUP BY refunded.order_item_id
+        FOR UPDATE
+    </select>
     <select id="selectForCase" resultType="com.shiwushop.aftersale.entity.AfterSaleItem">
         SELECT id, case_id, order_item_id, quantity, refund_amount, unit_allocation,
                source_kind, source_shipment_id
         FROM after_sale_items WHERE case_id=#{caseId} ORDER BY id
     </select>
 
-    <select id="reservedQuantity" resultType="int">
-        SELECT COALESCE(SUM(item.quantity), 0)
-        FROM after_sale_items item
-        JOIN after_sale_cases sale ON sale.id=item.case_id
-        WHERE item.order_item_id=#{orderItemId}
-          AND sale.status NOT IN ('REJECTED','CLOSED')
+    <select id="selectForPage" resultType="com.shiwushop.aftersale.entity.AfterSaleItem">
+        SELECT case_id, order_item_id, quantity, refund_amount
+        FROM after_sale_items WHERE case_id IN
+        <foreach collection="caseIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY case_id, id
     </select>
 
+    <insert id="insertLines">
+        INSERT INTO after_sale_items
+            (case_id,order_item_id,quantity,refund_amount,source_kind,source_shipment_id,unit_allocation)
+        VALUES
+        <foreach collection="lines" item="line" separator=",">
+            (#{caseId},#{line.orderItemId},#{line.quantity},#{line.refundAmount},
+             #{line.sourceKind},#{line.sourceShipmentId},#{line.unitAllocation})
+        </foreach>
+    </insert>
     <select id="reservedAmount" resultType="java.math.BigDecimal">
         SELECT COALESCE(SUM(sale.refund_amount), 0)
         FROM after_sale_cases sale

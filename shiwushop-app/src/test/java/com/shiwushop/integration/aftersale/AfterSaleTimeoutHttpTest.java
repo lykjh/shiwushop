@@ -11,7 +11,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import com.shiwushop.support.PaymentHttpFixture;
-import com.shiwushop.payment.service.impl.LocalSimulationGateway;
+import com.shiwushop.trade.service.impl.LocalSimulationGateway;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.Map;

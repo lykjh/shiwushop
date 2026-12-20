@@ -11,11 +11,11 @@ function docker {
     throw ('未知测试命令：'+$command)
 }
 $cases=@(
-    @{name='valid';timer='true';broker=86400;proxy=86400000;fail=$false},
-    @{name='timer-disabled';timer='false';broker=86400;proxy=86400000;fail=$true},
-    @{name='broker-too-short';timer='true';broker=82800;proxy=86400000;fail=$true},
-    @{name='proxy-not-on-template-path';timer='true';broker=86400;proxy=82800000;fail=$false},
-    @{name='admin-error-zero-exit';timer='true';broker=86400;proxy=86400000;fail=$true;adminError=$true}
+    @{name='valid';timer='true';broker=259200;proxy=259200000;fail=$false},
+    @{name='timer-disabled';timer='false';broker=259200;proxy=259200000;fail=$true},
+    @{name='broker-too-short';timer='true';broker=259199;proxy=259200000;fail=$true},
+    @{name='proxy-not-on-template-path';timer='true';broker=259200;proxy=259199000;fail=$false},
+    @{name='admin-error-zero-exit';timer='true';broker=259200;proxy=259200000;fail=$true;adminError=$true}
 )
 foreach($case in $cases) {
     $global:rocketPreflightBroker=('timerWheelEnable = '+$case.timer+[Environment]::NewLine+'timerMaxDelaySec = '+$case.broker)

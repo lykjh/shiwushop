@@ -107,6 +107,24 @@ class ActivityDraftRulesTest {
     }
 
     @Test
+    void giftMustUseGiftRoleEvenWhenTheSameSkuIsSold() {
+        var node = base();
+        node.put("type", "FULL_GIFT");
+        node.set("tiers", JSON.readTree("""
+                [{"thresholdAmount":20,"giftSkuId":1,"giftQuantity":1},
+                 {"thresholdAmount":50,"giftSkuId":1,"giftQuantity":3}]
+                """));
+        assertThrows(BusinessException.class, () -> ActivityDraftRules.validate(draft(node)));
+        var gift = JSON.readTree("""
+                {"skuId":1,"scopeRole":"GIFT","unitCostAmount":0}
+                """);
+        node.withArray("scopes").add(gift);
+        assertDoesNotThrow(() -> ActivityDraftRules.validate(draft(node)));
+        node.withArray("scopes").add(gift);
+        assertThrows(BusinessException.class, () -> ActivityDraftRules.validate(draft(node)));
+    }
+
+    @Test
     void wrongTypeFieldAndDuplicatedThresholdAreRejected() {
         var node = base();
         ((ObjectNode) node.path("scopes").get(0)).put("activityPrice", 10);

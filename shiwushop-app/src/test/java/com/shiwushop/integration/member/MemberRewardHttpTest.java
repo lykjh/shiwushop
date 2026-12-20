@@ -1,5 +1,8 @@
 package com.shiwushop.integration.member;
 
+import com.shiwushop.support.WallClockAuthentication;
+
+import com.shiwushop.member.dto.RewardLine;
 import com.shiwushop.member.service.MemberRewardService;
 import com.shiwushop.member.service.MemberMaintenanceService;
 import com.shiwushop.member.service.MemberAccountService;
@@ -7,7 +10,7 @@ import com.shiwushop.member.service.MemberTaskService;
 import com.shiwushop.trade.service.OrderRewardService;
 import com.shiwushop.support.TestAccounts;
 import com.shiwushop.payment.service.RefundGateway;
-import com.shiwushop.payment.service.impl.LocalSimulationGateway;
+import com.shiwushop.trade.service.impl.LocalSimulationGateway;
 import com.shiwushop.support.CommerceFixture;
 import com.shiwushop.support.PaymentHttpFixture;
 import com.shiwushop.trade.mapper.order.OrderItemMapper;
@@ -51,6 +54,7 @@ import static org.mockito.Mockito.*;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class MemberRewardHttpTest {
     @TestConfiguration
+    @Import(WallClockAuthentication.class)
     static class TimeConfig {
         @Bean
         @Primary
@@ -86,6 +90,8 @@ class MemberRewardHttpTest {
     int port;
     @Autowired
     JdbcTemplate jdbc;
+    @Autowired
+    org.apache.ibatis.session.SqlSession sql;
     @Autowired
     TestClock clock;
     @MockitoSpyBean
@@ -148,6 +154,135 @@ class MemberRewardHttpTest {
             var locked = orders.selectForUpdate(order);
             rewards.growthDue(locked.getUserId(), order, receipt, unresolved, items.rewardLines(order));
         });
+    }
+
+    @Test
+    void mixedRewardLinesBatchCreationAndReplayWithoutCreditingTwice() throws Exception {
+        long order = fixture.order("mixed-rewards");
+        long user = fixture.buyer.id();
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            for (int i = 1; i <= 20; i++)
+                orders.insertCheckoutItem(order, fixture.sku, "毛巾", "款式" + i, 1, new BigDecimal("1.50"));
+
+            var lines = new java.util.ArrayList<>(items.rewardLines(order));
+            lines.removeFirst(); // 首行已由真实下单创建任务，只给新增的订单项创建。
+            long freeItem = lines.removeLast().orderItemId();
+            lines.add(new RewardLine(freeItem, BigDecimal.ZERO, BigDecimal.ZERO));
+            int before = rewardStatements();
+            rewards.orderCreated(user, fixture.catalog.merchant.id(), NOW, lines);
+            int created = rewardStatements() - before;
+            assertEquals(2, count("SELECT COUNT(*) FROM member_reward_tasks WHERE order_item_id=? "
+                    + "AND status='EXCLUDED' AND exclusion_reason='NON_CASH_ITEM'", freeItem));
+            assertEquals(20, count("SELECT COUNT(*) FROM member_reward_tasks WHERE user_id=? AND status='WAIT_RECEIPT'", user));
+
+            rewards.paymentConfirmed(user, order, NOW, lines);
+            before = rewardStatements();
+            rewards.paymentConfirmed(user, order, NOW, lines.reversed());
+            int replay = rewardStatements() - before;
+            assertEquals(2850, balance("available_point_units"));
+            assertEquals(19, count("SELECT COUNT(*) FROM member_point_lots WHERE user_id=?", user));
+            assertEquals(19, count("SELECT COUNT(*) FROM member_point_entries WHERE user_id=?", user));
+
+            clock.at(NOW.plusDays(8));
+            before = rewardStatements();
+            rewards.growthDue(user, order, NOW, true, lines);
+            int waiting = rewardStatements() - before;
+            assertEquals(19, count("SELECT COUNT(*) FROM member_reward_tasks WHERE user_id=? AND status='WAIT_AFTERSALE'", user));
+            rewards.growthDue(user, order, NOW, false, lines);
+            rewards.growthDue(user, order, NOW, false, lines.reversed());
+            assertEquals(19, count("SELECT COUNT(*) FROM member_growth_entries WHERE user_id=?", user));
+            assertEquals(0, new BigDecimal("28.50").compareTo(jdbc.queryForObject(
+                    "SELECT growth_amount FROM member_accounts WHERE user_id=?", BigDecimal.class, user)));
+
+            System.out.printf("20-line rewards SQL creation=%d paymentReplay=%d waitAfterSale=%d%n", created, replay, waiting);
+            assertAll(() -> assertTrue(created <= 3), () -> assertTrue(replay <= 8), () -> assertTrue(waiting <= 8));
+        });
+    }
+
+    @Test
+    void growthBatchesKeepOrderedBalancesAndLevelHistoryAcrossPartialRefunds() throws Exception {
+        long order = fixture.order("growth-history");
+        long user = fixture.buyer.id();
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            BigDecimal amount = new BigDecimal("800.00");
+            for (int i = 1; i <= 20; i++)
+                orders.insertCheckoutItem(order, fixture.sku, "家纺套装", "花色" + i, 1, amount);
+            var lines = new java.util.ArrayList<>(items.rewardLines(order));
+            lines.removeFirst();
+            rewards.orderCreated(user, fixture.catalog.merchant.id(), NOW, lines);
+            rewards.paymentConfirmed(user, order, NOW, lines);
+            long excluded = lines.getLast().orderItemId();
+            long early = refundItems(order, List.of(excluded));
+            var initial = items.rewardLines(order).subList(1, 21);
+            rewards.refundConfirmed(user, order, early, initial);
+            clock.at(NOW.plusDays(8));
+            long version = balance("version");
+            sql.clearCache();
+            int before = rewardStatements();
+            rewards.growthDue(user, order, NOW, false, initial);
+            int issued = rewardStatements() - before;
+            assertEquals(version + 19, balance("version"));
+            assertEquals(1, count("SELECT COUNT(*) FROM member_reward_tasks WHERE order_item_id=? "
+                    + "AND reward_kind='GROWTH' AND status='EXCLUDED' AND exclusion_reason='FULL_REFUND'", excluded));
+            assertEquals(19, count("SELECT COUNT(*) FROM member_reward_tasks WHERE user_id=? AND reward_kind='GROWTH' "
+                    + "AND status='APPLIED' AND credited_growth_amount=800 AND eligible_at=?", user, NOW.plusDays(7)));
+            var balances = jdbc.queryForList("""
+                    SELECT balance_after FROM member_growth_entries WHERE user_id=? ORDER BY id
+                    """, BigDecimal.class, user);
+            assertEquals(19, balances.size());
+            for (int i = 0; i < 19; i++)
+                assertEquals(amount.multiply(BigDecimal.valueOf(i + 1)), balances.get(i));
+            long first = lines.getFirst().orderItemId();
+            long fourth = lines.get(3).orderItemId();
+            long sale = refundItems(order, List.of(first, fourth));
+            var refunded = items.rewardLines(order).subList(1, 21);
+            sql.clearCache();
+            before = rewardStatements();
+            rewards.refundConfirmed(user, order, sale, refunded);
+            int partial = rewardStatements() - before;
+            sql.clearCache();
+            before = rewardStatements();
+            rewards.refundConfirmed(user, order, sale, refunded.reversed());
+            int replay = rewardStatements() - before;
+            assertEquals(13600, balance("growth_amount"));
+            assertEquals(1360000, balance("available_point_units"));
+            assertEquals(version + 23, balance("version"));
+            assertEquals(List.of("SILVER", "GOLD", "PLATINUM", "GOLD"), jdbc.queryForList("""
+                    SELECT h.to_level_code FROM member_level_changes h JOIN member_growth_entries g
+                      ON g.id=h.growth_entry_id AND h.operation_key=g.operation_key
+                    WHERE h.user_id=? ORDER BY h.id
+                    """, String.class, user));
+            assertEquals(List.of(first, fourth), jdbc.queryForList("""
+                    SELECT g.order_item_id FROM member_growth_entries g JOIN member_growth_entries src
+                      ON src.id=g.source_entry_id AND src.order_item_id=g.order_item_id
+                    WHERE g.after_sale_case_id=? AND g.delta_amount=-800 ORDER BY g.id
+                    """, Long.class, sale));
+            System.out.printf("20-line growth SQL issue=%d partialRefund=%d refundReplay=%d%n", issued, partial, replay);
+            assertAll(() -> assertTrue(issued <= 16), () -> assertTrue(partial <= 35), () -> assertTrue(replay <= 8));
+        });
+    }
+
+    private long refundItems(long order, List<Long> refunded) {
+        jdbc.update("""
+                INSERT INTO after_sale_cases(order_id,request_key,type,status,reason,refund_amount,requested_at)
+                VALUES (?,UUID(),'REFUND_ONLY','REFUNDED','未发货退货',?,?)
+                """, order, 800L * refunded.size(), NOW);
+        long id = count("SELECT LAST_INSERT_ID()");
+        for (Long item : refunded) {
+            jdbc.update("""
+                    INSERT INTO after_sale_items(case_id,order_item_id,quantity,refund_amount,source_kind)
+                    VALUES (?,?,1,800,'UNSHIPPED')
+                    """, id, item);
+        }
+        return id;
+    }
+
+    private int rewardStatements() {
+        return jdbc.queryForList("""
+                SHOW SESSION STATUS WHERE Variable_name IN ('Com_select','Com_insert','Com_update','Com_update_multi')
+                """).stream().mapToInt(row -> Integer.parseInt(row.get("Value").toString())).sum();
     }
 
     @Test
@@ -884,7 +1019,7 @@ class MemberRewardHttpTest {
             checkoutLocked.countDown();
             assertTrue(allowCheckoutCommit.await(10, TimeUnit.SECONDS));
             return shop;
-        }).when(shopTarget).lockById(fixture.catalog.shop);
+        }).when(shopTarget).lockByIds(List.of(fixture.catalog.shop));
         try (var pool = Executors.newFixedThreadPool(2)) {
             var checkout = pool.submit(() -> fixture.order("checkout-before-transfer"));
             assertTrue(checkoutLocked.await(10, TimeUnit.SECONDS));

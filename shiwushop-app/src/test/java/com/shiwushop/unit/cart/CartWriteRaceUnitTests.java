@@ -4,7 +4,8 @@ import com.shiwushop.user.service.AccountAccess;
 import com.shiwushop.common.BusinessException;
 import com.shiwushop.trade.entity.cart.CartItem;
 import com.shiwushop.trade.mapper.cart.CartItemMapper;
-import com.shiwushop.product.mapper.product.SkuMapper;
+import com.shiwushop.product.entity.product.Sku;
+import com.shiwushop.product.service.TradingProductService;
 import com.shiwushop.trade.service.impl.CartServiceImpl;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -23,7 +24,7 @@ class CartWriteRaceUnitTests {
     @Mock
     CartItemMapper items;
     @Mock
-    SkuMapper skus;
+    TradingProductService products;
     @Mock
     AccountAccess accounts;
     @InjectMocks
@@ -36,7 +37,10 @@ class CartWriteRaceUnitTests {
         item.setUserId(7L);
         item.setSkuId(19L);
         item.setQuantity(1);
+        Sku sku = new Sku();
+        sku.setStock(10);
         when(items.selectOne(any())).thenReturn(item);
+        when(products.findSku(19L)).thenReturn(sku);
         when(items.updateById(item)).thenReturn(0);
 
         assertEquals(404, assertThrows(BusinessException.class,

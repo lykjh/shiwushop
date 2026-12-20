@@ -1,50 +1,85 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.shiwushop.product.mapper.product.ProductMapper">
-    <!-- 旧公开列表按 ID 游标翻页，不使用深页 OFFSET；发现接口另走搜索索引。 -->
+    <sql id="publicCardColumns">
+        p.id, p.name, cover.media_id AS coverMediaId,
+               b.id AS brandId, b.name AS brandName,
+               s.id AS shopId, s.name AS shopName,
+               COALESCE((SELECT MIN(sku.price) FROM skus sku
+                   WHERE sku.product_id = p.id AND sku.status = 'ACTIVE' AND sku.stock > 0
+                     AND (#{minPrice} IS NULL OR sku.price >= #{minPrice})
+                     AND (#{maxPrice} IS NULL OR sku.price &lt;= #{maxPrice})),
+                   (SELECT MIN(sku.price) FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE')) AS startingPrice,
+               COALESCE(sales.sold_count, 0) AS soldCount,
+               NOT EXISTS (SELECT 1 FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE' AND sku.stock > 0) AS soldOut
+    </sql>
+
+    <sql id="visibleShopAndCategory">
+        STRAIGHT_JOIN shops s ON s.id = p.shop_id AND s.enabled = 1 AND s.qualification_revoked = 0
+            AND (s.qualification_valid_until IS NULL OR s.qualification_valid_until &gt;= DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR))
+        STRAIGHT_JOIN visible_categories c ON c.id = p.category_id
+    </sql>
+
+    <sql id="cardDetails">
+        LEFT JOIN product_images cover ON cover.product_id = p.id AND cover.is_cover = 1
+        LEFT JOIN brands b ON b.id = pb.brand_id
+        LEFT JOIN product_sales_stats sales ON sales.product_id = p.id
+    </sql>
+
+    <sql id="publicFilters">
+        WHERE p.status = 'ON_SALE'
+          <if test="brandId != null">AND pb.brand_id = #{brandId}</if>
+          <if test="shopId != null">AND p.shop_id = #{shopId}</if>
+          AND (SELECT sku.id FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE'
+              AND ((#{minPrice} IS NULL AND #{maxPrice} IS NULL)
+                OR (sku.stock > 0
+                  AND (#{minPrice} IS NULL OR sku.price >= #{minPrice})
+                  AND (#{maxPrice} IS NULL OR sku.price &lt;= #{maxPrice})))
+              LIMIT 1) IS NOT NULL
+    </sql>
+
+    <!-- 浏览和无关键词发现共用游标及筛选。用店铺或品牌索引的有序扫描提前结束本页。 -->
     <select id="selectPublicPage" resultType="com.shiwushop.product.vo.query.product.PublicProductRow">
-        WITH RECURSIVE visible_categories AS (
-            SELECT id FROM categories
-            WHERE visible = 1
-              AND ((#{categoryId} IS NULL AND parent_id IS NULL) OR id = #{categoryId})
-            UNION ALL
-            SELECT child.id FROM categories child
-            JOIN visible_categories parent ON child.parent_id = parent.id
-            WHERE child.visible = 1
-        )
-        SELECT p.id, p.name, cover.media_id AS coverMediaId,
-               b.id AS brandId, b.name AS brandName,
-               s.id AS shopId, s.name AS shopName,
-               COALESCE((SELECT MIN(sku.price) FROM skus sku
-                   WHERE sku.product_id = p.id AND sku.status = 'ACTIVE' AND sku.stock > 0
-                     AND (#{minPrice} IS NULL OR sku.price >= #{minPrice})
-                     AND (#{maxPrice} IS NULL OR sku.price &lt;= #{maxPrice})),
-                   (SELECT MIN(sku.price) FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE')) AS startingPrice,
-               COALESCE(sales.sold_count, 0) AS soldCount,
-               NOT EXISTS (SELECT 1 FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE' AND sku.stock > 0) AS soldOut
-        FROM products p FORCE INDEX (PRIMARY)
-        STRAIGHT_JOIN shops s ON s.id = p.shop_id AND s.enabled = 1 AND s.qualification_revoked = 0
-            AND (s.qualification_valid_until IS NULL OR s.qualification_valid_until &gt;= DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR))
-        STRAIGHT_JOIN visible_categories c ON c.id = p.category_id
-        LEFT JOIN product_brands pb ON pb.product_id = p.id
-        LEFT JOIN product_images cover ON cover.product_id = p.id AND cover.is_cover = 1
-        LEFT JOIN brands b ON b.id = pb.brand_id
-        LEFT JOIN product_sales_stats sales ON sales.product_id = p.id
-        WHERE p.status = 'ON_SALE'
-          AND (#{brandId} IS NULL OR pb.brand_id = #{brandId})
-          AND (#{shopId} IS NULL OR p.shop_id = #{shopId})
-          AND (SELECT sku.id FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE'
-              AND ((#{minPrice} IS NULL AND #{maxPrice} IS NULL)
-                OR (sku.stock > 0
-                  AND (#{minPrice} IS NULL OR sku.price >= #{minPrice})
-                  AND (#{maxPrice} IS NULL OR sku.price &lt;= #{maxPrice})))
-              LIMIT 1) IS NOT NULL
-        AND (#{afterId} IS NULL OR p.id &lt; #{afterId})
-        ORDER BY p.id DESC LIMIT #{limit}
+        <include refid="visibleCategoryTree"/>
+        SELECT <include refid="publicCardColumns"/>, 0 AS discoveryRank
+        <bind name="byBrand" value="shopId == null and categoryId == null and brandId != null"/>
+        <choose>
+            <when test="shopId != null">
+                FROM products p FORCE INDEX (idx_products_shop_status_id)
+                <include refid="visibleShopAndCategory"/>
+                <include refid="cardJoins"/>
+            </when>
+            <when test="categoryId != null">
+                <include refid="eligibleCatalog"/>
+                <include refid="cardJoins"/>
+            </when>
+            <when test="byBrand">
+                FROM product_brands pb FORCE INDEX (fk_product_brands_brand_id)
+                STRAIGHT_JOIN products p ON p.id = pb.product_id
+                <include refid="visibleShopAndCategory"/>
+                <include refid="cardDetails"/>
+            </when>
+            <otherwise>
+                FROM products p FORCE INDEX (PRIMARY)
+                <include refid="visibleShopAndCategory"/>
+                <include refid="cardJoins"/>
+            </otherwise>
+        </choose>
+        <include refid="publicFilters"/>
+        <choose>
+            <when test="byBrand">
+                <if test="afterId != null">AND pb.product_id &lt; #{afterId}</if>
+                ORDER BY pb.product_id DESC
+            </when>
+            <otherwise>
+                <if test="afterId != null">AND p.id &lt; #{afterId}</if>
+                ORDER BY p.id DESC
+            </otherwise>
+        </choose>
+        LIMIT #{limit}
     </select>
 
-    <!-- 店铺筛选先缩到该店的上架商品，再按 ID 游标倒序读取，避免扫描其他店铺。 -->
-    <select id="selectPublicShopPage" resultType="com.shiwushop.product.vo.query.product.PublicProductRow">
+    <sql id="visibleCategoryTree">
         WITH RECURSIVE visible_categories AS (
             SELECT id FROM categories
             WHERE visible = 1
@@ -54,159 +89,160 @@
             JOIN visible_categories parent ON child.parent_id = parent.id
             WHERE child.visible = 1
         )
-        SELECT p.id, p.name, cover.media_id AS coverMediaId,
-               b.id AS brandId, b.name AS brandName,
-               s.id AS shopId, s.name AS shopName,
-               COALESCE((SELECT MIN(sku.price) FROM skus sku
-                   WHERE sku.product_id = p.id AND sku.status = 'ACTIVE' AND sku.stock > 0
-                     AND (#{minPrice} IS NULL OR sku.price >= #{minPrice})
-                     AND (#{maxPrice} IS NULL OR sku.price &lt;= #{maxPrice})),
-                   (SELECT MIN(sku.price) FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE')) AS startingPrice,
-               COALESCE(sales.sold_count, 0) AS soldCount,
-               NOT EXISTS (SELECT 1 FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE' AND sku.stock > 0) AS soldOut
-        FROM products p FORCE INDEX (idx_products_shop_status_id)
-        STRAIGHT_JOIN shops s ON s.id = p.shop_id AND s.enabled = 1 AND s.qualification_revoked = 0
-            AND (s.qualification_valid_until IS NULL OR s.qualification_valid_until &gt;= DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR))
-        STRAIGHT_JOIN visible_categories c ON c.id = p.category_id
-        LEFT JOIN product_brands pb ON pb.product_id = p.id
-        LEFT JOIN product_images cover ON cover.product_id = p.id AND cover.is_cover = 1
-        LEFT JOIN brands b ON b.id = pb.brand_id
-        LEFT JOIN product_sales_stats sales ON sales.product_id = p.id
-        WHERE p.status = 'ON_SALE'
-          AND (#{brandId} IS NULL OR pb.brand_id = #{brandId})
-          AND (#{shopId} IS NULL OR p.shop_id = #{shopId})
-          AND (SELECT sku.id FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE'
-              AND ((#{minPrice} IS NULL AND #{maxPrice} IS NULL)
-                OR (sku.stock > 0
-                  AND (#{minPrice} IS NULL OR sku.price >= #{minPrice})
-                  AND (#{maxPrice} IS NULL OR sku.price &lt;= #{maxPrice})))
-              LIMIT 1) IS NOT NULL
-        AND p.shop_id = #{shopId}
-        AND (#{afterId} IS NULL OR p.id &lt; #{afterId})
-        ORDER BY p.id DESC LIMIT #{limit}
-    </select>
+    </sql>
 
-    <select id="selectPublicFilteredPage" resultType="com.shiwushop.product.vo.query.product.PublicProductRow">
-        WITH RECURSIVE visible_categories AS (
-            SELECT id FROM categories
-            WHERE visible = 1
-              AND ((#{categoryId} IS NULL AND parent_id IS NULL) OR id = #{categoryId})
-            UNION ALL
-            SELECT child.id FROM categories child
-            JOIN visible_categories parent ON child.parent_id = parent.id
-            WHERE child.visible = 1
-        )
-        SELECT p.id, p.name, cover.media_id AS coverMediaId,
+    <!-- 相关子查询按商品查 SKU，避免宽关键词导致每个候选商品全表扫描 SKU。 -->
+    <sql id="discoveryCardColumns">
+        p.id, p.name, cover.media_id AS coverMediaId,
                b.id AS brandId, b.name AS brandName,
                s.id AS shopId, s.name AS shopName,
-               COALESCE((SELECT MIN(sku.price) FROM skus sku
+               COALESCE((SELECT MIN(sku.price) FROM skus sku FORCE INDEX (uk_skus_product_id_option_signature)
                    WHERE sku.product_id = p.id AND sku.status = 'ACTIVE' AND sku.stock > 0
                      AND (#{minPrice} IS NULL OR sku.price >= #{minPrice})
                      AND (#{maxPrice} IS NULL OR sku.price &lt;= #{maxPrice})),
-                   (SELECT MIN(sku.price) FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE')) AS startingPrice,
+                   (SELECT MIN(sku.price) FROM skus sku FORCE INDEX (uk_skus_product_id_option_signature)
+                    WHERE sku.product_id = p.id AND sku.status = 'ACTIVE')) AS startingPrice,
                COALESCE(sales.sold_count, 0) AS soldCount,
-               NOT EXISTS (SELECT 1 FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE' AND sku.stock > 0) AS soldOut
+               NOT EXISTS (SELECT 1 FROM skus sku FORCE INDEX (uk_skus_product_id_option_signature)
+                           WHERE sku.product_id = p.id AND sku.status = 'ACTIVE' AND sku.stock > 0) AS soldOut
+    </sql>
+
+    <sql id="eligibleCatalog">
         FROM products p
         JOIN shops s ON s.id = p.shop_id AND s.enabled = 1 AND s.qualification_revoked = 0
             AND (s.qualification_valid_until IS NULL OR s.qualification_valid_until &gt;= DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR))
         JOIN visible_categories c ON c.id = p.category_id
+    </sql>
+
+    <sql id="cardJoins">
         LEFT JOIN product_brands pb ON pb.product_id = p.id
-        LEFT JOIN product_images cover ON cover.product_id = p.id AND cover.is_cover = 1
-        LEFT JOIN brands b ON b.id = pb.brand_id
-        LEFT JOIN product_sales_stats sales ON sales.product_id = p.id
+        <include refid="cardDetails"/>
+    </sql>
+
+    <sql id="discoveryPublicFilters">
         WHERE p.status = 'ON_SALE'
-          AND (#{brandId} IS NULL OR pb.brand_id = #{brandId})
-          AND (#{shopId} IS NULL OR p.shop_id = #{shopId})
-          AND (SELECT sku.id FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE'
+          <if test="brandId != null">AND pb.brand_id = #{brandId}</if>
+          <if test="shopId != null">AND p.shop_id = #{shopId}</if>
+          AND (SELECT sku.id FROM skus sku FORCE INDEX (uk_skus_product_id_option_signature)
+              WHERE sku.product_id = p.id AND sku.status = 'ACTIVE'
               AND ((#{minPrice} IS NULL AND #{maxPrice} IS NULL)
                 OR (sku.stock > 0
                   AND (#{minPrice} IS NULL OR sku.price >= #{minPrice})
                   AND (#{maxPrice} IS NULL OR sku.price &lt;= #{maxPrice})))
               LIMIT 1) IS NOT NULL
-        AND (#{afterId} IS NULL OR p.id &lt; #{afterId})
-        ORDER BY p.id DESC LIMIT #{limit}
-    </select>
+    </sql>
 
-    <select id="selectPublicBrandPage" resultType="com.shiwushop.product.vo.query.product.PublicProductRow">
-        WITH RECURSIVE visible_categories AS (
-            SELECT id FROM categories
-            WHERE visible = 1
-              AND ((#{categoryId} IS NULL AND parent_id IS NULL) OR id = #{categoryId})
-            UNION ALL
-            SELECT child.id FROM categories child
-            JOIN visible_categories parent ON child.parent_id = parent.id
-            WHERE child.visible = 1
-        )
-        SELECT p.id, p.name, cover.media_id AS coverMediaId,
-               b.id AS brandId, b.name AS brandName,
-               s.id AS shopId, s.name AS shopName,
-               COALESCE((SELECT MIN(sku.price) FROM skus sku
-                   WHERE sku.product_id = p.id AND sku.status = 'ACTIVE' AND sku.stock > 0
-                     AND (#{minPrice} IS NULL OR sku.price >= #{minPrice})
-                     AND (#{maxPrice} IS NULL OR sku.price &lt;= #{maxPrice})),
-                   (SELECT MIN(sku.price) FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE')) AS startingPrice,
-               COALESCE(sales.sold_count, 0) AS soldCount,
-               NOT EXISTS (SELECT 1 FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE' AND sku.stock > 0) AS soldOut
-        FROM product_brands pb FORCE INDEX (fk_product_brands_brand_id)
-        STRAIGHT_JOIN products p ON p.id = pb.product_id
-        STRAIGHT_JOIN shops s ON s.id = p.shop_id AND s.enabled = 1 AND s.qualification_revoked = 0
-            AND (s.qualification_valid_until IS NULL OR s.qualification_valid_until &gt;= DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR))
-        STRAIGHT_JOIN visible_categories c ON c.id = p.category_id
-        LEFT JOIN product_images cover ON cover.product_id = p.id AND cover.is_cover = 1
-        LEFT JOIN brands b ON b.id = pb.brand_id
-        LEFT JOIN product_sales_stats sales ON sales.product_id = p.id
-        WHERE p.status = 'ON_SALE'
-          AND (#{brandId} IS NULL OR pb.brand_id = #{brandId})
-          AND (#{shopId} IS NULL OR p.shop_id = #{shopId})
-          AND (SELECT sku.id FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE'
-              AND ((#{minPrice} IS NULL AND #{maxPrice} IS NULL)
-                OR (sku.stock > 0
-                  AND (#{minPrice} IS NULL OR sku.price >= #{minPrice})
-                  AND (#{maxPrice} IS NULL OR sku.price &lt;= #{maxPrice})))
-              LIMIT 1) IS NOT NULL
-        AND (#{afterId} IS NULL OR pb.product_id &lt; #{afterId})
-        ORDER BY pb.product_id DESC LIMIT #{limit}
-    </select>
-
-    <!-- 搜索结果展示前再次从数据库核对上下架、店铺状态、筛选条件和当前价格。 -->
+    <!-- 按商品 ID 回查当前价格、库存和可见性。 -->
     <select id="selectPublicCardsByIds" resultType="com.shiwushop.product.vo.query.product.PublicProductRow">
-        WITH RECURSIVE visible_categories AS (
-            SELECT id FROM categories
-            WHERE visible = 1
-              AND ((#{categoryId} IS NULL AND parent_id IS NULL) OR id = #{categoryId})
-            UNION ALL
-            SELECT child.id FROM categories child
-            JOIN visible_categories parent ON child.parent_id = parent.id
-            WHERE child.visible = 1
-        )
-        SELECT p.id, p.name, cover.media_id AS coverMediaId,
-               b.id AS brandId, b.name AS brandName,
-               s.id AS shopId, s.name AS shopName,
-               COALESCE((SELECT MIN(sku.price) FROM skus sku
-                   WHERE sku.product_id = p.id AND sku.status = 'ACTIVE' AND sku.stock > 0
-                     AND (#{minPrice} IS NULL OR sku.price >= #{minPrice})
-                     AND (#{maxPrice} IS NULL OR sku.price &lt;= #{maxPrice})),
-                   (SELECT MIN(sku.price) FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE')) AS startingPrice,
-               COALESCE(sales.sold_count, 0) AS soldCount,
-               NOT EXISTS (SELECT 1 FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE' AND sku.stock > 0) AS soldOut
-        FROM products p
-        JOIN shops s ON s.id = p.shop_id AND s.enabled = 1 AND s.qualification_revoked = 0
-            AND (s.qualification_valid_until IS NULL OR s.qualification_valid_until &gt;= DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR))
-        JOIN visible_categories c ON c.id = p.category_id
-        LEFT JOIN product_brands pb ON pb.product_id = p.id
-        LEFT JOIN product_images cover ON cover.product_id = p.id AND cover.is_cover = 1
-        LEFT JOIN brands b ON b.id = pb.brand_id
-        LEFT JOIN product_sales_stats sales ON sales.product_id = p.id
-        WHERE p.status = 'ON_SALE'
-          AND (#{brandId} IS NULL OR pb.brand_id = #{brandId})
-          AND (#{shopId} IS NULL OR p.shop_id = #{shopId})
-          AND (SELECT sku.id FROM skus sku WHERE sku.product_id = p.id AND sku.status = 'ACTIVE'
-              AND ((#{minPrice} IS NULL AND #{maxPrice} IS NULL)
-                OR (sku.stock > 0
-                  AND (#{minPrice} IS NULL OR sku.price >= #{minPrice})
-                  AND (#{maxPrice} IS NULL OR sku.price &lt;= #{maxPrice})))
-              LIMIT 1) IS NOT NULL
+        <include refid="visibleCategoryTree"/>
+        SELECT <include refid="discoveryCardColumns"/>
+        <include refid="eligibleCatalog"/>
+        <include refid="cardJoins"/>
+        <include refid="discoveryPublicFilters"/>
         AND p.id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+
+    <sql id="discoveryNameMatch">
+        <choose>
+            <when test="filter.singleCharacterPattern != null">
+                ${column} LIKE #{filter.singleCharacterPattern} ESCAPE '!'
+            </when>
+            <when test="filter.keyword.matches('[A-Za-z0-9]{3,}')">
+                MATCH (candidate.discovery_model_terms) AGAINST (CONCAT(#{filter.keyword}, '*') IN BOOLEAN MODE)
+            </when>
+            <otherwise>
+                MATCH (${column}) AGAINST (#{filter.keyword} IN NATURAL LANGUAGE MODE)
+            </otherwise>
+        </choose>
+    </sql>
+
+    <sql id="discoveryIdFilter">
+        <if test="ids != null">
+            AND ${column} IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </if>
+    </sql>
+
+    <select id="selectDiscoveryCards" resultType="com.shiwushop.product.vo.query.product.PublicProductRow">
+        <bind name="categoryId" value="filter.categoryId"/>
+        <bind name="brandId" value="filter.brandId"/>
+        <bind name="shopId" value="filter.shopId"/>
+        <bind name="minPrice" value="filter.minPrice"/>
+        <bind name="maxPrice" value="filter.maxPrice"/>
+        <include refid="visibleCategoryTree"/>
+        <!-- 先用各自的全文索引找出命中 ID，再按公开目录条件核对。 -->
+        , matched_products AS (
+            SELECT product_id, MAX(discovery_rank) AS discovery_rank
+            FROM (
+                SELECT candidate.id AS product_id,
+                       CASE WHEN candidate.name = #{filter.keyword} THEN 4 ELSE 3 END AS discovery_rank
+                FROM products candidate
+                WHERE <include refid="discoveryNameMatch"><property name="column" value="candidate.name"/></include>
+                <if test="shopId != null">AND candidate.shop_id = #{shopId}</if>
+                <include refid="discoveryIdFilter"><property name="column" value="candidate.id"/></include>
+                <if test="!nameOnly">
+                    UNION ALL
+                    SELECT pb.product_id, 2
+                    FROM brands candidate JOIN product_brands pb ON pb.brand_id = candidate.id
+                    WHERE candidate.enabled = 1
+                      AND <include refid="discoveryNameMatch"><property name="column" value="candidate.name"/></include>
+                    <include refid="discoveryIdFilter"><property name="column" value="pb.product_id"/></include>
+                    UNION ALL
+                    SELECT product.id, 2
+                    FROM shops candidate JOIN products product ON product.shop_id = candidate.id
+                    WHERE candidate.enabled = 1
+                      <if test="shopId != null">AND candidate.id = #{shopId}</if>
+                      AND <include refid="discoveryNameMatch"><property name="column" value="candidate.name"/></include>
+                    <include refid="discoveryIdFilter"><property name="column" value="product.id"/></include>
+                </if>
+            ) hits
+            GROUP BY product_id
+        )
+        <!-- 先对各来源取最高排名，再判断游标。按命中顺序逐个校验，避免分类哈希连接打乱顺序。
+             LIMIT 放在可见性和库存检查之后，不能提前截断命中。 -->
+        , discovery_page AS (
+            SELECT /*+ NO_BNL(c) */ p.id, p.shop_id, matched.discovery_rank
+            FROM matched_products matched
+            STRAIGHT_JOIN products p ON p.id = matched.product_id
+            <include refid="visibleShopAndCategory"/>
+            <if test="brandId != null">
+                STRAIGHT_JOIN product_brands pb ON pb.product_id = p.id
+            </if>
+            <include refid="discoveryPublicFilters"/>
+            <include refid="discoveryIdFilter"><property name="column" value="p.id"/></include>
+            <if test="afterId != null">
+                AND (matched.discovery_rank &lt; #{afterRank}
+                     OR (matched.discovery_rank = #{afterRank} AND matched.product_id &lt; #{afterId}))
+            </if>
+            ORDER BY matched.discovery_rank DESC, matched.product_id DESC
+            LIMIT #{limit}
+        )
+        SELECT <include refid="discoveryCardColumns"/>, page.discovery_rank AS discoveryRank
+        FROM discovery_page page
+        JOIN products p ON p.id = page.id
+        JOIN shops s ON s.id = page.shop_id
+        <include refid="cardJoins"/>
+        ORDER BY page.discovery_rank DESC, p.id DESC
+    </select>
+
+    <select id="suggestDiscoveryShops" resultType="com.shiwushop.product.mapper.product.ProductMapper$DiscoverySuggestion">
+        SELECT candidate.id, candidate.name
+        FROM shops candidate
+        WHERE candidate.enabled = 1 AND candidate.qualification_revoked = 0
+          AND (candidate.qualification_valid_until IS NULL
+               OR candidate.qualification_valid_until &gt;= DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR))
+          AND <include refid="discoveryNameMatch"><property name="column" value="candidate.name"/></include>
+        ORDER BY (candidate.name = #{filter.keyword}) DESC, candidate.id DESC
+        LIMIT 5
+    </select>
+
+    <select id="suggestDiscoveryBrands" resultType="com.shiwushop.product.mapper.product.ProductMapper$DiscoverySuggestion">
+        SELECT candidate.id, candidate.name
+        FROM brands candidate
+        WHERE candidate.enabled = 1
+          AND <include refid="discoveryNameMatch"><property name="column" value="candidate.name"/></include>
+        ORDER BY (candidate.name = #{filter.keyword}) DESC, candidate.id DESC
+        LIMIT 5
     </select>
 </mapper>

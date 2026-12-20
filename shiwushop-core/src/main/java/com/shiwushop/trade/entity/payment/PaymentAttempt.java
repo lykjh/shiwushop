@@ -47,4 +47,9 @@ public class PaymentAttempt {
     private LocalDateTime paidAt;
     /** 业务关闭时间。 */
     private LocalDateTime closedAt;
+
+    public boolean ownsQrClaim(String token, LocalDateTime now) {
+        return token != null && token.equals(qrClaimToken)
+                && qrClaimExpiresAt != null && now.isBefore(qrClaimExpiresAt);
+    }
 }

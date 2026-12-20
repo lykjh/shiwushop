@@ -90,10 +90,11 @@ class MemberPointProvenanceDatabaseTest {
                 var redemption = session.getMapper(MemberPointRedemptionMapper.class);
                 var debt = redemption.accountDebts(userId).getFirst();
                 assertEquals(400, debt.offsetUnits());
-                var offset = redemption.debtOffsets(debt.id()).getFirst();
+                var offset = redemption.debtOffsets(java.util.List.of(debt.id())).getFirst();
                 long reversal = insert(session.getConnection(), "INSERT INTO member_point_entries(user_id,event_kind,operation_key,debt_delta,available_after,held_after,debt_after) VALUES("
                         + buyer + ",'REFUND_REVERSE','MK06_TEST_ROLLBACK_" + suffix + "',400,0,0,1000)");
-                redemption.allocateLinked(reversal, offset.lotId(), offset.id(), "REVERSE", 1, 400);
+                assertEquals(1, redemption.insertAllocations(reversal, java.util.List.of(
+                        new MemberPointRedemptionMapper.Allocation(offset.lotId(), offset.id(), "REVERSE", 1, 400))));
                 assertEquals(0, redemption.accountDebts(userId).getFirst().offsetUnits());
                 session.rollback();
             }

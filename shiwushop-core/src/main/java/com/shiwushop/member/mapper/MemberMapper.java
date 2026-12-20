@@ -6,6 +6,7 @@ import org.apache.ibatis.annotations.*;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /** 持久化会员账户、等级历史、成长账本、积分批次和奖励任务。 */
 public interface MemberMapper {
@@ -191,37 +192,52 @@ public interface MemberMapper {
     @Select("SELECT * FROM member_accounts WHERE user_id=#{userId} FOR UPDATE")
     MemberAccount lockAccount(Long userId);
 
-    /** 写回会员等级、成长值和积分账户余额。 */
+    /** 已持有会员账户行锁，每条新流水仍使账户版本递增一次。 */
     @Update("""
-            UPDATE member_accounts SET level_code=#{levelCode},growth_amount=#{growthAmount},
-            available_point_units=#{availablePointUnits},held_point_units=#{heldPointUnits},
-            point_debt_units=#{pointDebtUnits},version=version+1 WHERE user_id=#{userId}
+            UPDATE member_accounts SET level_code=#{account.levelCode},growth_amount=#{account.growthAmount},
+            available_point_units=#{account.availablePointUnits},held_point_units=#{account.heldPointUnits},
+            point_debt_units=#{account.pointDebtUnits},version=version+#{changes} WHERE user_id=#{account.userId}
             """)
-    void updateAccount(MemberAccount account);
+    int updateAccount(@Param("account") MemberAccount account, @Param("changes") int changes);
+
+    /** 已有初始历史不再执行重复插入，避免争用自增索引。 */
+    @Select("SELECT EXISTS(SELECT 1 FROM member_level_changes WHERE operation_key=CONCAT('MEMBER_INIT:',#{userId}))")
+    boolean hasInitialHistory(Long userId);
 
     /** 为新会员补记普通等级的初始历史。 */
     @Insert("""
             INSERT INTO member_level_changes(user_id,to_level_code,effective_at,operation_key)
-            SELECT user_id,'ORDINARY',joined_at,CONCAT('MEMBER_INIT:',user_id)
-            FROM member_accounts WHERE user_id=#{userId}
+            VALUES(#{userId},'ORDINARY',#{joinedAt},CONCAT('MEMBER_INIT:',#{userId}))
             ON DUPLICATE KEY UPDATE id=member_level_changes.id
             """)
-    void initializeHistory(Long userId);
+    void initializeHistory(MemberAccount account);
 
-    /** 按订单项和权益类型保存奖励任务及初始状态。 */
+    record InitialTask(Long itemId, String kind, String status, String reason) {
+    }
+
+    /** 下单时按明细顺序成对写入积分和成长任务。 */
     @Insert("""
+            <script>
             INSERT INTO member_reward_tasks(user_id,order_item_id,reward_kind,status,exclusion_reason,next_attempt_at,rule_version)
-            VALUES(#{userId},#{itemId},#{kind},#{status},#{reason},#{now},1)
+            VALUES
+            <foreach collection="tasks" item="task" separator=",">
+              (#{userId},#{task.itemId},#{task.kind},#{task.status},#{task.reason},#{now},1)
+            </foreach>
+            </script>
             """)
-    void insertTask(@Param("userId") Long userId, @Param("itemId") Long itemId, @Param("kind") String kind,
-                    @Param("status") String status, @Param("reason") String reason, @Param("now") LocalDateTime now);
+    int insertTasks(@Param("userId") Long userId, @Param("tasks") List<InitialTask> tasks,
+                    @Param("now") LocalDateTime now);
 
-    /** 按订单项和奖励类型加锁读取任务。 */
+    @MapKey("orderItemId")
     @Select("""
+            <script>
             SELECT id,user_id,order_item_id,reward_kind,status,credited_growth_amount,credited_point_units,eligible_at
-            FROM member_reward_tasks WHERE order_item_id=#{itemId} AND reward_kind=#{kind} FOR UPDATE
+            FROM member_reward_tasks WHERE reward_kind=#{kind} AND order_item_id IN
+            <foreach collection="itemIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+            ORDER BY order_item_id FOR UPDATE
+            </script>
             """)
-    MemberRewardTask task(@Param("itemId") Long itemId, @Param("kind") String kind);
+    Map<Long, MemberRewardTask> lockTasks(@Param("itemIds") List<Long> itemIds, @Param("kind") String kind);
 
     /** 将任务标记为已记账并写入实际发放金额或积分。 */
     @Update("""
@@ -234,10 +250,25 @@ public interface MemberMapper {
 
     /** 以全额退款为由排除奖励任务并释放认领。 */
     @Update("""
+            <script>
             UPDATE member_reward_tasks SET status='EXCLUDED',exclusion_reason='FULL_REFUND',claim_token=NULL,claim_until=NULL
-            WHERE id=#{id}
+            WHERE id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </script>
             """)
-    void excludeRefund(Long id);
+    int excludeRefund(@Param("ids") List<Long> ids);
+
+    @Update("""
+            <script>
+            UPDATE member_reward_tasks t JOIN member_growth_entries e
+              ON e.operation_key=CONCAT('ORDER_GROWTH:',t.order_item_id) AND e.user_id=t.user_id
+            SET t.status='APPLIED',t.eligible_at=#{at},t.credited_growth_amount=e.delta_amount,t.credited_point_units=0,
+                t.last_error_code=NULL,t.claim_token=NULL,t.claim_until=NULL
+            WHERE t.reward_kind='GROWTH' AND t.id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </script>
+            """)
+    int applyGrowth(@Param("ids") List<Long> ids, @Param("at") LocalDateTime at);
 
     /** 按订单收齐时间加七天设置成长任务的入账时间。 */
     @Update("""
@@ -250,12 +281,25 @@ public interface MemberMapper {
             """)
     void receipt(Long orderId);
 
-    /** 将任务转为等待售后结束，并记录下次核对时间。 */
+    /** 只更新已经加锁、仍待入账的成长任务。 */
     @Update("""
+            <script>
             UPDATE member_reward_tasks SET status='WAIT_AFTERSALE',next_attempt_at=#{retryAt},claim_token=NULL,claim_until=NULL
-            WHERE id=#{id}
+            WHERE id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </script>
             """)
-    void waitAfterSale(@Param("id") Long id, @Param("retryAt") LocalDateTime retryAt);
+    void waitAfterSale(@Param("ids") List<Long> ids, @Param("retryAt") LocalDateTime retryAt);
+
+    @MapKey("sourceKey")
+    @Select("""
+            <script>
+            SELECT * FROM member_point_lots WHERE source_key IN
+            <foreach collection="keys" item="key" open="(" separator="," close=")">#{key}</foreach>
+            ORDER BY source_key FOR UPDATE
+            </script>
+            """)
+    Map<String, MemberPointLot> lockRewardLots(@Param("keys") List<String> keys);
 
     /** 按积分来源键加锁读取对应批次。 */
     @Select("SELECT * FROM member_point_lots WHERE source_key=#{key} FOR UPDATE")
@@ -329,20 +373,52 @@ public interface MemberMapper {
     @Select("SELECT COALESCE(-SUM(delta_amount),0) FROM member_growth_entries WHERE source_entry_id=#{sourceId} AND delta_amount<0 FOR UPDATE")
     BigDecimal reversedGrowth(Long sourceId);
 
-    /** 保存成长值变更、变更后余额及对应等级变化。 */
+    record GrowthSource(Long itemId, Long sourceId, BigDecimal earned, BigDecimal reversed) {
+    }
+
+    /** 退款与人工扣减共享来源。在账户锁内读取尚未处理本次退款的原流水和累计扣减。 */
+    @MapKey("itemId")
+    @Select("""
+            <script>
+            SELECT e.order_item_id item_id, e.id source_id, e.delta_amount earned,
+                   (SELECT COALESCE(-SUM(r.delta_amount),0) FROM member_growth_entries r
+                    WHERE r.source_entry_id=e.id AND r.delta_amount &lt; 0 FOR UPDATE) reversed
+            FROM member_growth_entries e
+            WHERE e.operation_key IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">
+                CONCAT('ORDER_GROWTH:',#{id})
+            </foreach>
+              AND NOT EXISTS (SELECT 1 FROM member_growth_entries f
+                              WHERE f.operation_key=CONCAT('REFUND_GROWTH:',#{caseId},':',e.order_item_id) FOR UPDATE)
+            ORDER BY e.order_item_id FOR UPDATE
+            </script>
+            """)
+    Map<Long, GrowthSource> lockGrowthSources(@Param("ids") List<Long> ids, @Param("caseId") Long caseId);
+
     @Insert("""
+            <script>
             INSERT INTO member_growth_entries(user_id,order_item_id,after_sale_case_id,source_entry_id,event_kind,
             operation_key,delta_amount,balance_after,old_level_code,new_level_code,actor_user_id,reason,evidence_reference)
-            VALUES(#{userId},#{orderItemId},#{afterSaleCaseId},#{sourceEntryId},#{eventKind},#{operationKey},
-            #{deltaAmount},#{balanceAfter},#{oldLevelCode},#{newLevelCode},#{actorUserId},#{reason},#{evidenceReference})
+            VALUES
+            <foreach collection="entries" item="e" separator=",">
+              (#{e.userId},#{e.orderItemId},#{e.afterSaleCaseId},#{e.sourceEntryId},#{e.eventKind},
+               #{e.operationKey},#{e.deltaAmount},#{e.balanceAfter},#{e.oldLevelCode},#{e.newLevelCode},
+               #{e.actorUserId},#{e.reason},#{e.evidenceReference})
+            </foreach>
+            </script>
             """)
-    @Options(useGeneratedKeys = true, keyProperty = "id")
-    void insertGrowthEntry(MemberGrowthEntry entry);
+    @Options(useGeneratedKeys = true, keyProperty = "entries.id")
+    int insertGrowthEntries(@Param("entries") List<MemberGrowthEntry> entries);
 
-    /** 以成长流水为依据登记等级变更历史。 */
+    /** 按实际写入的流水顺序关联等级变更，避免用首个自增 ID 推算中间行。 */
     @Insert("""
+            <script>
             INSERT INTO member_level_changes(user_id,from_level_code,to_level_code,effective_at,operation_key,growth_entry_id)
-            VALUES(#{entry.userId},#{entry.oldLevelCode},#{entry.newLevelCode},#{at},#{entry.operationKey},#{entry.id})
+            SELECT user_id,old_level_code,new_level_code,#{at},operation_key,id
+            FROM member_growth_entries WHERE operation_key IN
+            <foreach collection="keys" item="key" open="(" separator="," close=")">#{key}</foreach>
+            ORDER BY id
+            </script>
             """)
-    void levelChanged(@Param("entry") MemberGrowthEntry entry, @Param("at") LocalDateTime at);
+    int levelChanges(@Param("keys") List<String> keys, @Param("at") LocalDateTime at);
 }

@@ -1,5 +1,6 @@
 package com.shiwushop.integration.component.order;
 
+import com.shiwushop.support.LegacyTradeFixture;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 
@@ -18,15 +19,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PointsV41MigrationTest {
     private static final String EMPTY_URL = "jdbc:mysql://127.0.0.1:24306/shiwushop_trade_dev4_20261105b"
             + "?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai";
-    private static final String URL = "jdbc:mysql://127.0.0.1:24306/shiwushop_trade_migration_test4_20261106"
+    private static final String URL = "jdbc:mysql://127.0.0.1:24306/shiwushop_trade_v41_upgrade_test"
             + "?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai";
 
     @Test
     void migratesAssignedEmptyDatabaseThroughV41() throws Exception {
         String user = Objects.requireNonNull(System.getenv("SPRING_DATASOURCE_USERNAME"));
         String password = Objects.requireNonNull(System.getenv("SPRING_DATASOURCE_PASSWORD"));
-        Flyway flyway = Flyway.configure().dataSource(EMPTY_URL, user, password)
-                .locations("classpath:db/migration").load();
+        Flyway flyway = LegacyTradeFixture.flyway(EMPTY_URL, user, password, "41");
         flyway.migrate();
         assertEquals("41", flyway.info().current().getVersion().getVersion());
         try (Connection db = DriverManager.getConnection(EMPTY_URL, user, password)) {
@@ -42,8 +42,11 @@ class PointsV41MigrationTest {
     void upgradesV40FactsAndEnforcesPointsWithoutChangingCashHistory() throws Exception {
         String user = Objects.requireNonNull(System.getenv("SPRING_DATASOURCE_USERNAME"));
         String password = Objects.requireNonNull(System.getenv("SPRING_DATASOURCE_PASSWORD"));
-        Flyway flyway = Flyway.configure().dataSource(URL, user, password)
-                .locations("classpath:db/migration").load();
+        Flyway flyway = LegacyTradeFixture.flyway(URL, user, password, "41");
+        if (flyway.info().current() == null) {
+            LegacyTradeFixture.prepareV39(URL, user, password);
+            LegacyTradeFixture.flyway(URL, user, password, "40").migrate();
+        }
         String current = flyway.info().current().getVersion().getVersion();
         assertTrue(current.equals("40") || current.equals("41"));
         flyway.migrate();

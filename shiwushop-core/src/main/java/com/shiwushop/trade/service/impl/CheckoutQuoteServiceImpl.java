@@ -9,7 +9,6 @@ import com.shiwushop.marketing.MarketingSettings;
 import com.shiwushop.marketing.service.MarketingPricingService;
 import com.shiwushop.marketing.vo.QuoteVO;
 import com.shiwushop.member.service.MemberAccountService;
-import com.shiwushop.merchant.service.ShopService;
 import com.shiwushop.product.service.TradingProductService;
 import com.shiwushop.trade.dto.cart.QuoteRequest;
 import com.shiwushop.trade.mapper.cart.CartItemMapper;
@@ -20,7 +19,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
-import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -33,8 +31,6 @@ public class CheckoutQuoteServiceImpl implements CheckoutQuoteService {
     private final CartItemMapper carts;
     /** 交易使用的商品快照、规格和可售性。 */
     private final TradingProductService products;
-    /** 处理店铺的公开读取、管理及归属变更。 */
-    private final ShopService shops;
     /** 查询和初始化会员账户，提供等级、成长值与积分明细。 */
     private final MemberAccountService members;
     /** 计算会员价、活动优惠、优惠券及各方承担金额。 */
@@ -75,12 +71,10 @@ public class CheckoutQuoteServiceImpl implements CheckoutQuoteService {
                 invalid("购物车报价参数组合不正确");
             if (new HashSet<>(request.cartItemIds()).size() != request.cartItemIds().size())
                 invalid("购物车项不能重复");
-            for (long id : request.cartItemIds()) {
-                var item = carts.selectById(id);
-                if (item == null || !user.equals(item.getUserId()))
-                    throw new BusinessException(404, "购物车商品不存在");
-                quantities.put(item.getSkuId(), item.getQuantity());
-            }
+            var items = carts.selectOwned(user, request.cartItemIds());
+            if (items.size() != request.cartItemIds().size())
+                throw new BusinessException(404, "购物车商品不存在");
+            items.forEach(item -> quantities.put(item.getSkuId(), item.getQuantity()));
         }
         if (!request.businessType().equals("NORMAL"))
             throw new BusinessException(409, "该专属活动购买链路尚未启用", Map.of("reason", "ACTIVITY_NOT_AVAILABLE"),
@@ -90,10 +84,6 @@ public class CheckoutQuoteServiceImpl implements CheckoutQuoteService {
         var address = addresses.forCheckout(user, request.addressId());
         String addressHash = addressHash(hash, address);
         var catalog = products.cartProducts(quantities);
-        var owners = shops.findByIds(
-                        catalog.values().stream().filter(p -> p.product() != null).map(p -> p.product().getShopId()).distinct()
-                                .toList())
-                .stream().collect(Collectors.toMap(s -> s.getId(), s -> s.getOwnerUserId()));
         var lines = new ArrayList<MarketingPricingService.Line>();
         for (var entry : quantities.entrySet()) {
             var item = catalog.get(entry.getKey());
@@ -104,7 +94,7 @@ public class CheckoutQuoteServiceImpl implements CheckoutQuoteService {
                         Map.of("reason", item.unavailableReason()
                                 .equals("库存不足") ? "STOCK_NOT_ENOUGH" : "ACTIVITY_NOT_AVAILABLE"), null);
             long shop = item.product().getShopId();
-            lines.add(new MarketingPricingService.Line(entry.getKey(), shop, owners.get(shop), entry.getValue(),
+            lines.add(new MarketingPricingService.Line(entry.getKey(), shop, item.ownerId(), entry.getValue(),
                     item.sku().getPrice()));
         }
         return pricing.price(user, members.overview(user).levelCode(), lines, request.shopChoices(), addressHash, false)

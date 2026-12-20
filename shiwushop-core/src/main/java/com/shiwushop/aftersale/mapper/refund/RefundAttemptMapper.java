@@ -3,6 +3,7 @@ package com.shiwushop.aftersale.mapper.refund;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.shiwushop.aftersale.entity.refund.RefundAttempt;
 import com.shiwushop.aftersale.entity.status.RefundAttemptStatus;
+import com.shiwushop.trade.service.RefundRequestLookup;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
@@ -12,10 +13,31 @@ import java.util.List;
 import java.math.BigDecimal;
 
 /** 保存退款尝试、渠道结果及未决退款对账租约。 */
-public interface RefundAttemptMapper extends BaseMapper<RefundAttempt> {
+public interface RefundAttemptMapper extends BaseMapper<RefundAttempt>, RefundRequestLookup {
+    @Override
+    @Select("""
+            SELECT amount FROM refund_attempts
+            WHERE payment_attempt_id=#{paymentAttemptId} AND out_request_no=#{outRequestNo}
+              AND status IN ('PENDING','UNKNOWN','SUCCESS')
+            """)
+    BigDecimal recoverableAmount(@Param("paymentAttemptId") Long paymentAttemptId,
+                                 @Param("outRequestNo") String outRequestNo);
+
     /** 查询指定售后单最新一笔退款尝试。 */
     @Select("SELECT * FROM refund_attempts WHERE case_id=#{caseId} ORDER BY id DESC LIMIT 1")
     RefundAttempt selectLatest(@Param("caseId") Long caseId);
+
+    /** 每案只展示最近一次尝试，先取最大 ID，避免历次退款和商品明细互相放大。 */
+    List<RefundAttempt> selectLatestForPage(@Param("caseIds") List<Long> caseIds);
+
+    @Select("""
+            SELECT r.case_id
+            FROM refund_attempts r JOIN after_sale_cases c ON c.id=r.case_id
+            WHERE r.status='FAILED' AND c.status='REFUNDING' AND r.case_id < #{beforeCaseId}
+              AND NOT EXISTS (SELECT 1 FROM refund_attempts newer WHERE newer.case_id=r.case_id AND newer.id>r.id)
+            ORDER BY r.case_id DESC LIMIT #{limit}
+            """)
+    List<Long> failedCaseIds(@Param("beforeCaseId") long beforeCaseId, @Param("limit") int limit);
 
     /** 汇总订单已成功的退款金额。 */
     BigDecimal successfulAmount(@Param("orderId") Long orderId);
@@ -80,6 +102,17 @@ public interface RefundAttemptMapper extends BaseMapper<RefundAttempt> {
     int resolve(@Param("id") Long id, @Param("next") RefundAttemptStatus next,
                 @Param("resolvedAt") LocalDateTime resolvedAt,
                 @Param("providerRefundNo") String providerRefundNo);
+
+    @Update("UPDATE refund_attempts SET status='SUCCESS', resolved_at=#{now} WHERE id=#{id} AND status='FAILED'")
+    int resolveVerifiedFailure(@Param("id") Long id, @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE refund_attempts SET status='PENDING', requested_at=#{now}, updated_at=#{now},
+                resolved_at=NULL, reconcile_claim_token=NULL, reconcile_claim_until=NULL
+            WHERE id=#{id} AND status='FAILED' AND requested_at=#{previousRequestedAt}
+            """)
+    int reopenFailed(@Param("id") Long id, @Param("previousRequestedAt") LocalDateTime previousRequestedAt,
+                     @Param("now") LocalDateTime now);
 
     /** 将仍待定的退款标记为渠道结果未知。 */
     @Update("""

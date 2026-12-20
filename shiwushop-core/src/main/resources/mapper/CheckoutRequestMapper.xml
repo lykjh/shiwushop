@@ -1,19 +1,17 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.shiwushop.trade.mapper.order.CheckoutRequestMapper">
-    <select id="selectExisting" resultType="map">
-        SELECT id, HEX(request_hash) AS request_hash, status
+    <sql id="request">
+        SELECT id, HEX(request_hash) AS requestHash, status
         FROM checkout_requests
         WHERE user_id = #{userId} AND idempotency_key = #{key}
+    </sql>
+    <select id="selectExisting" resultType="com.shiwushop.trade.mapper.order.CheckoutRequestMapper$Request">
+        <include refid="request"/>
     </select>
-
-    <select id="selectForUpdate" resultType="map">
-        SELECT id, HEX(request_hash) AS request_hash, status
-        FROM checkout_requests
-        WHERE user_id = #{userId} AND idempotency_key = #{key}
-        FOR UPDATE
+    <select id="selectForUpdate" resultType="com.shiwushop.trade.mapper.order.CheckoutRequestMapper$Request">
+        <include refid="request"/> FOR UPDATE
     </select>
-
     <select id="selectOrders" resultType="com.shiwushop.trade.entity.order.Order">
         SELECT o.id, o.shop_id, o.total_amount, o.status, o.business_type, o.settlement_kind, o.fulfillment_state, o.pay_expires_at
         FROM checkout_request_orders cro JOIN orders o ON o.id = cro.order_id

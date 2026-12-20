@@ -19,6 +19,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -56,6 +59,9 @@ class TradingProductCurrentReadTests {
             product.setStatus(ProductStatus.ON_SALE);
             products.insert(product);
             try {
+                jdbc.update("INSERT INTO skus(product_id,option_signature,price,stock,status) VALUES (?,?,10,8,'ACTIVE')",
+                        product.getId(), "1".repeat(64));
+                long skuId = jdbc.queryForObject("SELECT id FROM skus WHERE product_id=?", Long.class, product.getId());
                 TransactionTemplate outer = new TransactionTemplate(transactions);
                 outer.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
                 TransactionTemplate stateChange = new TransactionTemplate(transactions);
@@ -66,11 +72,15 @@ class TradingProductCurrentReadTests {
                     stateChange.executeWithoutResult(inner -> {
                         shopService.lockById(shop.getId());
                         products.selectForUpdate(product.getId());
+                        jdbc.update("UPDATE skus SET price=11 WHERE id=?", skuId);
                         jdbc.update("UPDATE products SET status='OFF_SALE' WHERE id=?", product.getId());
                     });
                     assertEquals("ON_SALE", jdbc.queryForObject(
                             "SELECT status FROM products WHERE id=?", String.class, product.getId()));
-                    shopService.lockById(shop.getId());
+                    var locked = trading.lockCheckoutShops(List.of(skuId));
+                    var current = trading.lockCheckoutProducts(locked, Map.of(skuId, 1)).get(skuId);
+                    assertEquals("商品已下架", current.unavailableReason());
+                    assertEquals(0, current.sku().getPrice().compareTo(new BigDecimal("11.00")));
                     BusinessException error = assertThrows(BusinessException.class,
                             () -> trading.requireMarketableProductForUpdate(shop.getId(), product.getId()));
                     assertEquals(409, error.getCode());
@@ -79,6 +89,7 @@ class TradingProductCurrentReadTests {
                 assertEquals("OFF_SALE", jdbc.queryForObject(
                         "SELECT status FROM products WHERE id=?", String.class, product.getId()));
             } finally {
+                jdbc.update("DELETE FROM skus WHERE product_id=?", product.getId());
                 products.deleteById(product.getId());
                 categories.deleteById(category.getId());
                 shops.deleteById(shop.getId());

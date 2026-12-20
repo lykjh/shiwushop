@@ -40,6 +40,27 @@ class CheckoutHttpTest {
     }
 
     @Test
+    void addingExistingSkuReturnsSameCartItemWithStoredQuantity() throws Exception {
+        var request = Map.<String, Object>of("skuId", fixture.sku, "quantity", 2);
+        var first = fixture.client.post("/cart/items", request);
+        assertEquals(200, first.statusCode(), first.body());
+        long itemId = json.readTree(first.body()).path("data").path("id").asLong();
+        assertTrue(itemId > 0, first.body());
+
+        var repeated = fixture.client.post("/cart/items", request);
+        assertEquals(200, repeated.statusCode(), repeated.body());
+        var item = json.readTree(repeated.body()).path("data");
+        assertEquals(itemId, item.path("id").asLong());
+        assertEquals(4, item.path("quantity").asInt());
+
+        var rejected = fixture.client.post("/cart/items", Map.of("skuId", fixture.sku, "quantity", 17));
+        assertEquals(409, rejected.statusCode(), rejected.body());
+        var listed = fixture.client.get("/cart/items");
+        assertEquals(200, listed.statusCode(), listed.body());
+        assertEquals(item, json.readTree(listed.body()).path("data").get(0));
+    }
+
+    @Test
     void cartCheckoutWritesSnapshotsDeletesCartAndReusesIdempotencyResult() throws Exception {
         var added = fixture.client.post("/cart/items", Map.of("skuId", fixture.sku, "quantity", 2));
         assertEquals(200, added.statusCode(), added.body());

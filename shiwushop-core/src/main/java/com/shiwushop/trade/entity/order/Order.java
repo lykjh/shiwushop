@@ -94,4 +94,9 @@ public class Order {
     private LocalDateTime createdAt;
     /** 记录最近更新时间。 */
     private LocalDateTime updatedAt;
+
+    public boolean payableAt(LocalDateTime now) {
+        return status == OrderStatus.UNPAID && cancelRequestedAt == null
+                && payExpiresAt != null && now.isBefore(payExpiresAt);
+    }
 }

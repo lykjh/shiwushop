@@ -11,36 +11,25 @@ import java.util.List;
 /** 查询售后涉及的订单项，并核对已占用和已退款件数。 */
 public interface AfterSaleItemMapper extends BaseMapper<AfterSaleItem> {
     /** 查询指定订单项累计退款成功的件数，供锁内核算。 */
-    @Select("""
-            SELECT COALESCE(SUM(refunded.quantity), 0)
-            FROM after_sale_items refunded
-            JOIN after_sale_cases sale ON sale.id = refunded.case_id
-            WHERE refunded.order_item_id = #{orderItemId} AND sale.status = 'REFUNDED'
-            FOR UPDATE
-            """)
-    long refundedQuantityForUpdate(@Param("orderItemId") Long orderItemId);
+    record RefundedQuantity(Long orderItemId, long quantity) {}
 
-    /** 查询指定售后单关联的订单项。 */
+    List<RefundedQuantity> refundedQuantitiesForUpdate(@Param("caseId") Long caseId);
+
     List<AfterSaleItem> selectForCase(@Param("caseId") Long caseId);
 
-    /** 读取仍占用售后额度的商品件数分配记录。 */
-    @org.apache.ibatis.annotations.Select("""
-            SELECT i.unit_allocation FROM after_sale_items i JOIN after_sale_cases c ON c.id=i.case_id
-            WHERE i.order_item_id=#{item} AND c.status NOT IN ('REJECTED','CLOSED') ORDER BY i.id
+    /** 按案和明细 ID 排序，只取列表实际展示的字段。 */
+    List<AfterSaleItem> selectForPage(@Param("caseIds") List<Long> caseIds);
+
+    /** 一次读取该订单仍占用可退件数和金额区间的售后明细。 */
+    @Select("""
+            SELECT i.order_item_id, i.quantity, i.unit_allocation, i.source_kind, i.source_shipment_id
+            FROM after_sale_items i JOIN after_sale_cases c ON c.id=i.case_id
+            WHERE c.order_id=#{orderId} AND c.status NOT IN ('REJECTED','CLOSED')
+            ORDER BY i.order_item_id, i.id
             """)
-    List<String> occupiedUnits(long item);
+    List<AfterSaleItem> reservations(@Param("orderId") Long orderId);
 
-    /** 汇总指定订单项已被售后占用的件数。 */
-    Integer reservedQuantity(@Param("orderItemId") Long orderItemId);
-
-    /** 按订单项及履约来源汇总已占用件数。 */
-    @Select("SELECT COALESCE(SUM(ai.quantity),0) FROM after_sale_items ai "
-            + "JOIN after_sale_cases c ON c.id=ai.case_id AND c.status NOT IN ('REJECTED','CLOSED') "
-            + "WHERE ai.order_item_id=#{orderItemId} AND ai.source_kind=#{sourceKind} "
-            + "AND (#{shipmentId} IS NULL OR ai.source_shipment_id=#{shipmentId})")
-    int reservedQuantityForSource(@Param("orderItemId") Long orderItemId,
-                                  @Param("sourceKind") String sourceKind,
-                                  @Param("shipmentId") Long shipmentId);
+    int insertLines(@Param("caseId") Long caseId, @Param("lines") List<AfterSaleItem> lines);
 
     /** 汇总订单当前被售后占用的退款金额。 */
     BigDecimal reservedAmount(@Param("orderId") Long orderId);

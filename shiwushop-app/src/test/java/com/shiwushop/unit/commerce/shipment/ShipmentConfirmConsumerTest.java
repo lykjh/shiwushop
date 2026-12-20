@@ -1,56 +1,45 @@
 package com.shiwushop.unit.commerce.shipment;
 
-import com.shiwushop.common.outbox.*;
-import com.shiwushop.trade.shipment.ShipmentConfirmConsumer;
 import com.shiwushop.trade.service.ShipmentService;
+import com.shiwushop.trade.shipment.ShipmentConfirmConsumer;
 import org.junit.jupiter.api.Test;
-
-import java.time.Clock;
-
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
-import static org.mockito.ArgumentMatchers.*;
 
 class ShipmentConfirmConsumerTest {
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"", "bad", "0", "-1", "9223372036854775808"})
-    void invalidIdentityNeverTouchesBusiness(String body) {
-        var outbox = mock(OutboxEventMapper.class);
-        var consumed = mock(ConsumedEventMapper.class);
-        var service = mock(ShipmentService.class);
-        var consumer = new ShipmentConfirmConsumer(outbox, consumed, service, Clock.systemUTC());
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> consumer.handle(body));
-        verifyNoInteractions(outbox, consumed, service);
+    final ShipmentService shipments = mock(ShipmentService.class);
+    final ShipmentConfirmConsumer consumer = new ShipmentConfirmConsumer(shipments);
+
+    @Test
+    void deliveryAndRedeliveryUseBusinessIdempotence() {
+        when(shipments.confirmDue(8L)).thenReturn(true);
+        consumer.handle("shipment:8");
+        consumer.handle("shipment:8");
+        verify(shipments, times(2)).confirmDue(8L);
     }
 
     @Test
-    void earlyDeliveryPropagatesFailureForTransactionRollback() {
-        var outbox = mock(OutboxEventMapper.class);
-        var consumed = mock(ConsumedEventMapper.class);
-        var service = mock(ShipmentService.class);
-        var event = new OutboxEventMapper.ShipmentConfirmEvent();
-        event.setId(5L);
-        event.setShipmentId(8L);
-        when(outbox.selectShipmentEvent(5L)).thenReturn(event);
-        when(consumed.insertOnce(any(), eq(5L), any())).thenReturn(1);
-        var consumer = new ShipmentConfirmConsumer(outbox, consumed, service, Clock.systemUTC());
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> consumer.handle("5"));
-        verify(service).confirmDue(8L);
+    void earlyDeliveryAndDatabaseFailureMustRetry() {
+        when(shipments.confirmDue(8L)).thenReturn(false).thenThrow(new IllegalStateException("database failure"));
+        assertThrows(IllegalStateException.class, () -> consumer.handle("shipment:8"));
+        assertThrows(IllegalStateException.class, () -> consumer.handle("shipment:8"));
     }
 
     @Test
-    void duplicateEventDoesNotConfirmShipmentTwice() {
-        var outbox = mock(OutboxEventMapper.class);
-        var consumed = mock(ConsumedEventMapper.class);
-        var service = mock(ShipmentService.class);
-        var event = new OutboxEventMapper.ShipmentConfirmEvent();
-        event.setId(5L);
-        event.setShipmentId(8L);
-        when(outbox.selectShipmentEvent(5L)).thenReturn(event);
-        when(service.confirmDue(8L)).thenReturn(true);
-        when(consumed.insertOnce(eq("shipment-auto-confirm"), eq(5L), any())).thenReturn(1, 0);
-        var consumer = new ShipmentConfirmConsumer(outbox, consumed, service, Clock.systemUTC());
-        consumer.handle("5");
-        consumer.handle("5");
-        verify(service, times(1)).confirmDue(8L);
+    void oldEventNumberCannotConfirmUnrelatedShipment() {
+        consumer.handle("8");
+        verifyNoInteractions(shipments);
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "bad", "0", "-1", "shipment:0", "shipment:-1", "shipment:01",
+            "shipment:9223372036854775808", "shipment: 8", "shipment:8\n"})
+    void rejectsInvalidPayload(String payload) {
+        assertThrows(IllegalArgumentException.class, () -> consumer.handle(payload));
+        verifyNoInteractions(shipments);
     }
 }

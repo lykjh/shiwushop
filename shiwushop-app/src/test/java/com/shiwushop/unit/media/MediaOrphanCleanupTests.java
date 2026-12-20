@@ -11,7 +11,10 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Set;
 
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -33,7 +36,7 @@ class MediaOrphanCleanupTests {
         Path unrelated = oldFile("notes.txt");
         Path young = Files.writeString(root.resolve(youngName), "young");
         MediaAssetMapper assets = mock(MediaAssetMapper.class);
-        when(assets.existsByStorageKey(referencedName)).thenReturn(true);
+        when(assets.unreferencedKeys(anyList())).thenReturn(Set.of(orphanName));
 
         cleanup(assets).clean();
 
@@ -49,9 +52,23 @@ class MediaOrphanCleanupTests {
         String name = "d3bd6f2b-2b7b-4430-865a-4fc44875118f.png";
         Path image = oldFile(name);
         MediaAssetMapper assets = mock(MediaAssetMapper.class);
-        when(assets.existsByStorageKey(name)).thenThrow(new IllegalStateException("database unavailable"));
+        when(assets.unreferencedKeys(List.of(name))).thenThrow(new IllegalStateException("database unavailable"));
 
         assertThrows(IllegalStateException.class, () -> cleanup(assets).clean());
+        assertTrue(Files.exists(image));
+    }
+
+    @Test
+    void imageRefreshedWhileCheckingTheDatabaseIsKept() throws Exception {
+        String name = "4ad87747-9ede-45fc-9275-4e84b2573998.png";
+        Path image = oldFile(name);
+        MediaAssetMapper assets = mock(MediaAssetMapper.class);
+        when(assets.unreferencedKeys(List.of(name))).thenAnswer(call -> {
+            Files.setLastModifiedTime(image, FileTime.from(Instant.now()));
+            return Set.of(name);
+        });
+
+        cleanup(assets).clean();
         assertTrue(Files.exists(image));
     }
 

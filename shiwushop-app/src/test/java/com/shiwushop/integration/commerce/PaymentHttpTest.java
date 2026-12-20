@@ -1,7 +1,7 @@
 package com.shiwushop.integration.commerce;
 
 import com.shiwushop.support.*;
-import com.shiwushop.payment.service.impl.LocalSimulationGateway;
+import com.shiwushop.trade.service.impl.LocalSimulationGateway;
 import com.shiwushop.payment.service.AlipayGateway;
 
 import java.math.BigDecimal;

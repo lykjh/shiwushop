@@ -3,6 +3,7 @@ package com.shiwushop.member.service.impl;
 import com.shiwushop.member.MemberSettings;
 import com.shiwushop.member.dto.RewardLine;
 import com.shiwushop.member.mapper.MemberMapper;
+import com.shiwushop.member.mapper.MemberMapper.InitialTask;
 import com.shiwushop.member.model.*;
 import com.shiwushop.member.service.MemberRewardService;
 import com.shiwushop.member.service.MemberAccountService;
@@ -14,7 +15,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /** 订单锁之后取得账户锁；积分批次、账本、成长历史及任务随调用方事务共同提交。 */
@@ -37,7 +40,7 @@ public class MemberRewardServiceImpl implements MemberRewardService {
 
     @Override
     public String prepareOrder(Long userId) {
-        return settings.enabled() ? initializeAndLock(userId).getLevelCode() : null;
+        return settings.enabled() ? accounts.initializeAndLock(userId).getLevelCode() : null;
     }
 
     @Override
@@ -46,59 +49,81 @@ public class MemberRewardServiceImpl implements MemberRewardService {
             return;
         Objects.requireNonNull(ownerAtOrder, "新订单必须有店主快照");
         // 自店购买按下单时店主快照排除，之后转店不能改变旧订单权益资格。
-        String orderReason = createdAt.isBefore(settings.rewardStartAt()) ? "LEGACY_ORDER"
-                : userId.equals(ownerAtOrder) ? "SELF_SHOP_OWNER" : null;
+        String orderReason = null;
+        if (createdAt.isBefore(settings.rewardStartAt()))
+            orderReason = "LEGACY_ORDER";
+        else if (userId.equals(ownerAtOrder))
+            orderReason = "SELF_SHOP_OWNER";
+
+        var tasks = new ArrayList<InitialTask>(lines.size() * 2);
         for (var line : lines) {
-            Long itemId = line.orderItemId();
-            String reason =
-                    orderReason != null ? orderReason : line.paidAmount().signum() == 0 ? "NON_CASH_ITEM" : null;
-            mapper.insertTask(userId, itemId, "POINTS", reason == null ? "WAIT_PAYMENT" : "EXCLUDED", reason,
-                    createdAt);
-            mapper.insertTask(userId, itemId, "GROWTH", reason == null ? "WAIT_RECEIPT" : "EXCLUDED", reason,
-                    createdAt);
+            String reason = orderReason;
+            if (reason == null && line.paidAmount().signum() == 0)
+                reason = "NON_CASH_ITEM";
+            tasks.add(new InitialTask(line.orderItemId(), "POINTS", reason == null ? "WAIT_PAYMENT" : "EXCLUDED", reason));
+            tasks.add(new InitialTask(line.orderItemId(), "GROWTH", reason == null ? "WAIT_RECEIPT" : "EXCLUDED", reason));
         }
+        if (!tasks.isEmpty() && mapper.insertTasks(userId, tasks, createdAt) != tasks.size())
+            throw new IllegalStateException("会员奖励任务写入不完整");
     }
 
     @Override
     public void paymentConfirmed(Long userId, Long orderId, LocalDateTime paidAt, List<RewardLine> lines) {
         if (!settings.enabled())
             return;
-        MemberAccount account = initializeAndLock(userId);
+        MemberAccount account = accounts.initializeAndLock(userId);
         LocalDateTime now = LocalDateTime.now(businessClock);
+        var tasks = lockTasks(lines, "POINTS");
+        var issued = tasks.values().stream().filter(task -> "APPLIED".equals(task.status()))
+                .map(task -> "ORDER_POINTS:" + task.orderItemId()).toList();
+        var lots = lockLots(issued);
         for (RewardLine line : lines) {
-            MemberRewardTask task = mapper.task(line.orderItemId(), "POINTS");
+            MemberRewardTask task = tasks.get(line.orderItemId());
             // 历史订单没有会员任务，不能因补偿扫描追溯发放。
             if (task == null || "EXCLUDED".equals(task.status()))
                 continue;
-            if (!"APPLIED".equals(task.status())) {
-                long units = MemberRewardPolicy.pointUnits(line.paidAmount());
-                if (units <= 0)
-                    throw new IllegalStateException("现金权益任务必须有正实付金额");
-                MemberPointLot lot = new MemberPointLot();
-                lot.setUserId(userId);
-                lot.setOrderItemId(line.orderItemId());
-                lot.setSourceKey("ORDER_POINTS:" + line.orderItemId());
-                lot.setIssuedUnits(units);
-                // 后续入账先抵偿退款欠额，剩余部分才能成为可用积分。
-                long offset = Math.min(units, account.getPointDebtUnits());
-                lot.setDebtOffsetUnits(offset);
-                lot.setAvailableUnits(units - offset);
-                lot.setEarnedAt(now);
-                lot.setExpiresAt(MemberRewardPolicy.pointsExpireAt(now));
-                lot.setStatus(lot.getAvailableUnits() == 0 ? "EXHAUSTED" : "ACTIVE");
-                mapper.insertLot(lot);
-                MemberPointEntry entry = points.change(account, "EARN", lot.getSourceKey(), orderId, null,
-                        units - offset, -offset);
-                if (units > offset)
-                    mapper.allocate(entry.getId(), lot.getId(), "EARN", units - offset);
-                if (offset > 0)
-                    points.allocateDebtOffset(userId, entry.getId(), lot.getId(), offset,
-                            Math.addExact(account.getPointDebtUnits(), offset));
-                mapper.applied(task.id(), paidAt, BigDecimal.ZERO, units);
-            }
+            MemberPointLot lot = "APPLIED".equals(task.status()) ? lots.get("ORDER_POINTS:" + line.orderItemId())
+                    : earnPoints(account, orderId, line, task.id(), paidAt, now);
             // 漏发补偿与已确认退款在同一个订单锁及事务中完成，不暴露临时可用窗口。
-            reversePoints(account, orderId, null, line, now);
+            reversePoints(account, orderId, null, line, lot, now);
         }
+    }
+
+    private Map<Long, MemberRewardTask> lockTasks(List<RewardLine> lines, String kind) {
+        return lines.isEmpty() ? Map.of() : mapper.lockTasks(lines.stream().map(RewardLine::orderItemId).toList(), kind);
+    }
+
+    private Map<String, MemberPointLot> lockLots(List<String> keys) {
+        return keys.isEmpty() ? Map.of() : mapper.lockRewardLots(keys);
+    }
+
+    private MemberPointLot earnPoints(MemberAccount account, Long orderId, RewardLine line, Long taskId,
+                                     LocalDateTime paidAt, LocalDateTime now) {
+        long units = MemberRewardPolicy.pointUnits(line.paidAmount());
+        if (units <= 0)
+            throw new IllegalStateException("现金权益任务必须有正实付金额");
+        MemberPointLot lot = new MemberPointLot();
+        lot.setUserId(account.getUserId());
+        lot.setOrderItemId(line.orderItemId());
+        lot.setSourceKey("ORDER_POINTS:" + line.orderItemId());
+        lot.setIssuedUnits(units);
+        // 后续入账先抵偿退款欠额，剩余部分才能成为可用积分。
+        long offset = Math.min(units, account.getPointDebtUnits());
+        lot.setDebtOffsetUnits(offset);
+        lot.setAvailableUnits(units - offset);
+        lot.setEarnedAt(now);
+        lot.setExpiresAt(MemberRewardPolicy.pointsExpireAt(now));
+        lot.setStatus(lot.getAvailableUnits() == 0 ? "EXHAUSTED" : "ACTIVE");
+        mapper.insertLot(lot);
+        MemberPointEntry entry = points.change(account, "EARN", lot.getSourceKey(), orderId, null,
+                units - offset, -offset);
+        if (units > offset)
+            mapper.allocate(entry.getId(), lot.getId(), "EARN", units - offset);
+        if (offset > 0)
+            points.allocateDebtOffset(account.getUserId(), entry.getId(), lot.getId(), offset,
+                    Math.addExact(account.getPointDebtUnits(), offset));
+        mapper.applied(taskId, paidAt, BigDecimal.ZERO, units);
+        return lot;
     }
 
     @Override
@@ -115,57 +140,72 @@ public class MemberRewardServiceImpl implements MemberRewardService {
         LocalDateTime now = LocalDateTime.now(businessClock);
         if (confirmedAt == null || now.isBefore(MemberRewardPolicy.growthEligibleAt(confirmedAt)))
             return;
-        MemberAccount account = initializeAndLock(userId);
-        for (RewardLine line : lines) {
-            MemberRewardTask task = mapper.task(line.orderItemId(), "GROWTH");
-            if (task == null || "APPLIED".equals(task.status()) || "EXCLUDED".equals(task.status()))
-                continue;
-            // 售后未决时延后成长入账，避免将尚不确定留存的实付计入等级。
-            if (unresolvedAfterSale) {
-                mapper.waitAfterSale(task.id(), now.plusMinutes(1));
-                continue;
-            }
+        MemberAccount account = accounts.initializeAndLock(userId);
+        var tasks = lockTasks(lines, "GROWTH");
+        var pending = lines.stream().filter(line -> {
+            var task = tasks.get(line.orderItemId());
+            return task != null && !"APPLIED".equals(task.status()) && !"EXCLUDED".equals(task.status());
+        }).toList();
+        if (pending.isEmpty())
+            return;
+        if (unresolvedAfterSale) {
+            var ids = pending.stream().map(line -> tasks.get(line.orderItemId()).id()).toList();
+            mapper.waitAfterSale(ids, now.plusMinutes(1));
+            return;
+        }
+        var excluded = new ArrayList<Long>();
+        var credited = new ArrayList<Long>();
+        var entries = new ArrayList<MemberGrowthEntry>();
+        for (RewardLine line : pending) {
+            Long taskId = tasks.get(line.orderItemId()).id();
             BigDecimal retained = line.retainedAmount();
             if (retained.signum() == 0) {
-                mapper.excludeRefund(task.id());
+                excluded.add(taskId);
                 continue;
             }
             if (retained.signum() < 0)
                 throw new IllegalStateException("已退款超过原项实付");
-            growthChange(account, line.orderItemId(), null, null, "EARN", "ORDER_GROWTH:" + line.orderItemId(),
-                    retained, now);
-            mapper.applied(task.id(), MemberRewardPolicy.growthEligibleAt(confirmedAt), retained, 0);
+            credited.add(taskId);
+            entries.add(growthEntry(userId, line.orderItemId(), null, null, "EARN",
+                    "ORDER_GROWTH:" + line.orderItemId(), retained));
         }
+        if (!excluded.isEmpty() && mapper.excludeRefund(excluded) != excluded.size())
+            throw new IllegalStateException("成长任务排除不完整");
+        growth.record(account, entries, now);
+        if (!credited.isEmpty() && mapper.applyGrowth(credited, MemberRewardPolicy.growthEligibleAt(confirmedAt)) != credited.size())
+            throw new IllegalStateException("成长任务入账不完整");
     }
 
     @Override
     public void refundConfirmed(Long userId, Long orderId, Long caseId, List<RewardLine> lines) {
         if (!settings.enabled())
             return;
-        MemberAccount account = initializeAndLock(userId);
+        MemberAccount account = accounts.initializeAndLock(userId);
         LocalDateTime now = LocalDateTime.now(businessClock);
-        for (RewardLine line : lines) {
-            reversePoints(account, orderId, caseId, line, now);
-            MemberGrowthEntry source = mapper.growthEntry("ORDER_GROWTH:" + line.orderItemId());
+        var lots = lockLots(lines.stream().map(line -> "ORDER_POINTS:" + line.orderItemId()).toList());
+        for (RewardLine line : lines)
+            reversePoints(account, orderId, caseId, line, lots.get("ORDER_POINTS:" + line.orderItemId()), now);
+
+        var refunded = lines.stream().filter(line -> line.refundedAmount().signum() > 0).toList();
+        if (refunded.isEmpty())
+            return;
+        var sources = mapper.lockGrowthSources(refunded.stream().map(RewardLine::orderItemId).toList(), caseId);
+        var entries = new ArrayList<MemberGrowthEntry>();
+        for (RewardLine line : refunded) {
+            var source = sources.get(line.orderItemId());
             if (source == null)
                 continue;
-            String key = "REFUND_GROWTH:" + caseId + ":" + line.orderItemId();
-            if (mapper.growthEntry(key) != null)
-                continue;
-            // 人工扣减与退款共享原入账来源，退款只补扣尚未冲回的差额。
-            BigDecimal reverse = MemberRewardPolicy.additionalGrowthReversal(source.getDeltaAmount(),
-                    line.retainedAmount(), mapper.reversedGrowth(source.getId()));
+            BigDecimal reverse = MemberRewardPolicy.additionalGrowthReversal(source.earned(),
+                    line.retainedAmount(), source.reversed());
             if (reverse.signum() > 0)
-                growthChange(account, line.orderItemId(), caseId, source.getId(), "REFUND", key, reverse.negate(), now);
+                entries.add(growthEntry(userId, line.orderItemId(), caseId, source.sourceId(), "REFUND",
+                        "REFUND_GROWTH:" + caseId + ":" + line.orderItemId(), reverse.negate()));
         }
+        growth.record(account, entries, now);
     }
 
-    private MemberAccount initializeAndLock(Long userId) {
-        return accounts.initializeAndLock(userId);
-    }
-
-    private void reversePoints(MemberAccount account, Long orderId, Long caseId, RewardLine line, LocalDateTime now) {
-        MemberPointLot lot = mapper.lot("ORDER_POINTS:" + line.orderItemId());
+    private void reversePoints(MemberAccount account, Long orderId, Long caseId, RewardLine line,
+                               MemberPointLot lot, LocalDateTime now) {
         if (lot == null)
             return;
         points.expire(account, lot, orderId, now);
@@ -204,16 +244,16 @@ public class MemberRewardServiceImpl implements MemberRewardService {
             points.reverseDebtOffsets(entry.getId(), lot.getId(), reopened, offsetBefore);
     }
 
-    private void growthChange(MemberAccount account, Long itemId, Long caseId, Long sourceId,
-                              String kind, String key, BigDecimal delta, LocalDateTime now) {
+    private MemberGrowthEntry growthEntry(Long userId, Long itemId, Long caseId, Long sourceId,
+                                          String kind, String key, BigDecimal delta) {
         MemberGrowthEntry entry = new MemberGrowthEntry();
-        entry.setUserId(account.getUserId());
+        entry.setUserId(userId);
         entry.setOrderItemId(itemId);
         entry.setAfterSaleCaseId(caseId);
         entry.setSourceEntryId(sourceId);
         entry.setEventKind(kind);
         entry.setOperationKey(key);
         entry.setDeltaAmount(delta);
-        growth.record(account, entry, now);
+        return entry;
     }
 }

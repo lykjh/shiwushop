@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.shiwushop.aftersale.mapper.refund.RefundAttemptMapper">
+    <select id="selectLatestForPage" resultType="com.shiwushop.aftersale.entity.refund.RefundAttempt">
+        SELECT r.case_id, r.status, r.out_request_no, r.requested_at, r.resolved_at
+        FROM refund_attempts r
+        JOIN (
+            SELECT MAX(id) AS id FROM refund_attempts WHERE case_id IN
+            <foreach collection="caseIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+            GROUP BY case_id
+        ) latest ON latest.id = r.id
+    </select>
+
     <select id="successfulAmount" resultType="java.math.BigDecimal">
         SELECT COALESCE(SUM(attempt.amount), 0)
         FROM refund_attempts attempt

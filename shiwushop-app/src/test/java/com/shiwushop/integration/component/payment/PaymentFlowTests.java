@@ -3,7 +3,7 @@ package com.shiwushop.integration.component.payment;
 import com.shiwushop.support.TestRegistration;
 
 import com.shiwushop.payment.service.AlipayGateway;
-import com.shiwushop.payment.service.impl.LocalSimulationGateway;
+import com.shiwushop.trade.service.impl.LocalSimulationGateway;
 import com.shiwushop.trade.entity.status.OrderStatus;
 import com.shiwushop.trade.entity.status.PaymentAttemptStatus;
 
@@ -25,6 +25,7 @@ import com.shiwushop.product.mapper.product.ProductMapper;
 import com.shiwushop.merchant.mapper.shop.ShopMapper;
 import com.shiwushop.product.mapper.product.SkuMapper;
 import com.shiwushop.user.service.RegisterService;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import com.shiwushop.trade.service.OrderPaymentService;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,6 +34,7 @@ import com.shiwushop.common.captcha.CaptchaProofStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -44,9 +46,11 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.UUID;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -113,6 +117,119 @@ class PaymentFlowTests {
         when(gateway.channel()).thenReturn("ALIPAY_SANDBOX");
         when(gateway.qrCode(any(), any(), any())).thenReturn(new AlipayGateway.QrCode(
                 "https://qr.alipay.com/test-payment", LocalDateTime.now(businessClock).plusMinutes(14)));
+    }
+
+    @Test
+    void paymentRecordsSalesOnceForOneHundredLinesAcrossProducts() {
+        Fixture f = fixture(LocalDateTime.now(businessClock).plusMinutes(15));
+        long secondProduct = addSaleLines(f);
+        long orderId = f.order().getId();
+        jdbc.update("UPDATE product_sales_stats SET sold_count=7 WHERE product_id=?", f.product().getId());
+        var start = paymentService.start(f.buyer().getId(), orderId);
+        var attempt = paymentMapper.selectLatest(orderId);
+        assertEquals(attempt.getId(), start.paymentId());
+        when(gateway.verify(anyMap())).thenReturn(true);
+        var form = Map.of("out_trade_no", attempt.getOutTradeNo(), "trade_no", "large-" + orderId,
+                "trade_status", "TRADE_SUCCESS", "total_amount", "1010.00",
+                "app_id", "sandbox-app", "seller_id", "sandbox-seller");
+
+        int before = statements();
+        paymentService.notifyPaid(form);
+        int count = statements() - before;
+        System.out.printf("100-line payment SQL=%d%n", count);
+        paymentService.notifyPaid(form);
+        assertEquals(OrderStatus.PAID, orderMapper.selectById(orderId).getStatus());
+        assertEquals(58L, productMapper.getSoldCount(f.product().getId()));
+        assertEquals(50L, productMapper.getSoldCount(secondProduct));
+        assertTrue(count > 0 && count <= 25, "付款确认按明细逐行写销量，SQL 数 " + count);
+    }
+
+    @Test
+    void cancellationBatchesOneHundredLinesAndKeepsEveryStockBalance() {
+        Fixture f = fixture(LocalDateTime.now(businessClock).plusMinutes(15));
+        addSaleLines(f);
+        long orderId = f.order().getId();
+        int before = statements();
+        assertEquals("CANCELLED", paymentService.cancelOrder(f.buyer().getId(), orderId));
+        int count = statements() - before;
+        System.out.printf("100-line cancellation SQL=%d%n", count);
+        assertEquals("CANCELLED", paymentService.cancelOrder(f.buyer().getId(), orderId));
+        assertEquals(6, skuMapper.selectById(f.sku().getId()).getStock());
+        assertEquals(List.of(5, 6), jdbc.queryForList("""
+                SELECT balance_after FROM inventory_movements WHERE sku_id=? AND reason='ORDER_CANCEL_RETURN'
+                ORDER BY id
+                """, Integer.class, f.sku().getId()));
+        assertEquals(100, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM inventory_movements m JOIN order_items i ON i.id=m.order_item_id
+                  JOIN skus s ON s.id=i.sku_id
+                WHERE i.order_id=? AND m.reason='ORDER_CANCEL_RETURN' AND m.sku_id=i.sku_id AND m.delta=i.quantity
+                  AND (s.id=? OR (s.stock=4 AND m.balance_after=4))
+                  AND m.operation_key=CONCAT('ORDER_CANCEL_RETURN:', i.order_id, ':', i.id)
+                """, Integer.class, orderId, f.sku().getId()));
+        assertTrue(count > 0 && count <= 32, "取消按明细逐行恢复库存，SQL 数 " + count);
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void movementConflictRollsBackTheEntireCancellation() {
+        Fixture f = fixture(LocalDateTime.now(businessClock).minusMinutes(1));
+        long orderId = f.order().getId();
+        orderMapper.insertCheckoutItem(orderId, f.sku().getId(), "棉质购物袋", "补货款", 1, f.sku().getPrice());
+        jdbc.update("""
+                INSERT INTO inventory_movements(sku_id, order_item_id, reason, delta, balance_after, operation_key)
+                SELECT sku_id, id, 'ORDER_CANCEL_RETURN', quantity, 3, CONCAT('ORDER_CANCEL_RETURN:',order_id,':',id)
+                FROM order_items WHERE order_id=? ORDER BY id DESC LIMIT 1
+                """, orderId);
+
+        try {
+            assertThrows(DuplicateKeyException.class, () -> paymentService.expireOrder(orderId));
+            assertEquals(OrderStatus.UNPAID, orderMapper.selectById(orderId).getStatus());
+            assertEquals(3, skuMapper.selectById(f.sku().getId()).getStock());
+            assertEquals(1, jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM inventory_movements WHERE sku_id=?", Integer.class, f.sku().getId()));
+        } finally {
+            jdbc.update("""
+                    DELETE FROM inventory_movements WHERE operation_key=CONCAT('ORDER_CANCEL_RETURN:',?,':',
+                      (SELECT MAX(id) FROM order_items WHERE order_id=?))
+                    """, orderId, orderId);
+        }
+        paymentService.expireOrder(orderId);
+        assertEquals(OrderStatus.CANCELLED, orderMapper.selectById(orderId).getStatus());
+        assertEquals(2, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM inventory_movements WHERE sku_id=?", Integer.class, f.sku().getId()));
+    }
+
+    private int statements() {
+        return jdbc.queryForList("""
+                SHOW SESSION STATUS WHERE Variable_name IN ('Com_select','Com_insert','Com_update','Com_update_multi')
+                """).stream().mapToInt(row -> Integer.parseInt(row.get("Value").toString())).sum();
+    }
+
+    /** 共 100 行，首尾为同一 SKU。两个商品分别售出 51 件和 50 件。 */
+    private long addSaleLines(Fixture f) {
+        var other = new Product();
+        other.setCategoryId(f.product().getCategoryId());
+        other.setShopId(f.product().getShopId());
+        other.setName("帆布收纳袋");
+        other.setStatus(ProductStatus.ON_SALE);
+        productMapper.insert(other);
+        for (int i = 1; i <= 99; i++) {
+            var product = i >= 49 && i < 99 ? other : f.product();
+            Long skuId = f.sku().getId();
+            if (i < 99) {
+                var sku = new Sku();
+                sku.setProductId(product.getId());
+                sku.setOptionSignature(String.format("%064d", i));
+                sku.setPrice(f.sku().getPrice());
+                sku.setStock(3);
+                skuMapper.insert(sku);
+                skuId = sku.getId();
+            }
+            orderMapper.insertCheckoutItem(f.order().getId(), skuId, product.getName(), "款式" + i,
+                    1, f.sku().getPrice());
+        }
+        jdbc.update("UPDATE orders SET total_amount=1010.00,original_amount=1010.00 WHERE id=?", f.order().getId());
+        return other.getId();
     }
 
     @Test
@@ -394,7 +511,6 @@ class PaymentFlowTests {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.orderStatus").value("PAID"));
         assertNotNull(orderMapper.selectById(fixture.order().getId()).getPaidAt());
         assertEquals(2L, productMapper.getSoldCount(fixture.product().getId()));
-        assertEquals(1, searchEvents(fixture.product()));
         mockMvc.perform(get("/payments/checkout/{outTradeNo}", outTradeNo))
                 .andExpect(status().isNotFound());
 
@@ -405,7 +521,6 @@ class PaymentFlowTests {
                             org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().string("success"));
         }
         assertEquals(2L, productMapper.getSoldCount(fixture.product().getId()));
-        assertEquals(1, searchEvents(fixture.product()));
         assertEquals(1,
                 jdbc.queryForObject("SELECT COUNT(*) FROM payment_attempts WHERE order_id=? AND status='SUCCESS'",
                         Integer.class, fixture.order().getId()));
@@ -501,23 +616,32 @@ class PaymentFlowTests {
                     LocalDateTime.now(businessClock).plusMinutes(14));
         });
 
-        CompletableFuture<com.shiwushop.trade.vo.payment.PaymentCheckoutVO> first =
-                CompletableFuture.supplyAsync(() -> paymentService.checkoutPage(outTradeNo));
-        try {
-            assertTrue(entered.await(5, TimeUnit.SECONDS));
-            long started = System.nanoTime();
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var first = executor.submit(() -> mockMvc.perform(get("/payments/checkout/{outTradeNo}", outTradeNo))
+                    .andExpect(status().isOk())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString("<svg")))
+                    .andReturn());
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                long started = System.nanoTime();
+                mockMvc.perform(get("/payments/checkout/{outTradeNo}", outTradeNo))
+                        .andExpect(status().isConflict())
+                        .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+                        .andExpect(content().string(org.hamcrest.Matchers.containsString("二维码生成中，请稍后重试")));
+                long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+                assertTrue(elapsedMs < 2000, "第二个请求被渠道调用期间的数据库行锁阻塞");
+                System.out.println("P01 concurrent checkout conflict latency_ms=" + elapsedMs);
+            } finally {
+                release.countDown();
+            }
+            var initialPage = first.get(5, TimeUnit.SECONDS).getResponse().getContentAsString();
             mockMvc.perform(get("/payments/checkout/{outTradeNo}", outTradeNo))
-                    .andExpect(status().isConflict())
-                    .andExpect(jsonPath("$.message").value("二维码生成中，请稍后重试"));
-            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-            assertTrue(elapsedMs < 2000, "第二个请求被渠道调用期间的数据库行锁阻塞");
-            System.out.println("P01 concurrent checkout conflict latency_ms=" + elapsedMs);
-        } finally {
-            release.countDown();
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(initialPage));
         }
-        assertEquals("https://qr.alipay.com/test-payment", first.get(5, TimeUnit.SECONDS).qrCode());
         verify(gateway, times(1)).qrCode(any(), any(), any());
-        assertNotNull(paymentMapper.selectByOutTradeNo(outTradeNo).getQrCode());
+        assertEquals("https://qr.alipay.com/test-payment", paymentMapper.selectByOutTradeNo(outTradeNo).getQrCode());
     }
 
     @Test
@@ -626,6 +750,42 @@ class PaymentFlowTests {
     }
 
     @Test
+    void recoveredQrCannotCloseAnAttemptAfterAnotherWorkerTakesOver() {
+        Fixture f = fixture(LocalDateTime.now(businessClock).plusMinutes(15));
+        var attempt = pendingAttempt(f, true);
+        jdbc.update("UPDATE payment_attempts SET qr_claim_token='old',qr_claim_expires_at=NOW()-INTERVAL 1 SECOND WHERE id=?",
+                attempt.getId());
+        when(gateway.query(attempt.getOutTradeNo())).thenAnswer(call -> {
+            jdbc.update("UPDATE payment_attempts SET qr_claim_token='new',qr_claim_expires_at=NOW()+INTERVAL 1 MINUTE WHERE id=?",
+                    attempt.getId());
+            return new AlipayGateway.TradeResult("TRADE_CLOSED", attempt.getOutTradeNo(), null, attempt.getAmount());
+        });
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> paymentService.checkoutPage(attempt.getOutTradeNo())).getCode());
+        var latest = paymentMapper.selectLatest(f.order().getId());
+        assertEquals("new", latest.getQrClaimToken());
+        assertEquals(PaymentAttemptStatus.PENDING, latest.getStatus());
+        assertEquals(OrderStatus.UNPAID, orderMapper.selectById(f.order().getId()).getStatus());
+    }
+
+    @Test
+    void paymentConfirmationRechecksTheOrderAmountUnderLock() {
+        Fixture f = fixture(LocalDateTime.now(businessClock).plusMinutes(15));
+        var attempt = pendingAttempt(f, true);
+        when(gateway.query(attempt.getOutTradeNo())).thenAnswer(call -> {
+            jdbc.update("UPDATE orders SET total_amount=21, original_amount=21 WHERE id=?", f.order().getId());
+            return new AlipayGateway.TradeResult("TRADE_SUCCESS", attempt.getOutTradeNo(), "stale-" + attempt.getId(),
+                    attempt.getAmount());
+        });
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> paymentService.sync(f.buyer().getId(), f.order().getId())).getCode());
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> paymentService.start(f.buyer().getId(), f.order().getId())).getCode());
+        assertEquals(OrderStatus.UNPAID, orderMapper.selectById(f.order().getId()).getStatus());
+        assertEquals(PaymentAttemptStatus.PENDING, paymentMapper.selectById(attempt.getId()).getStatus());
+    }
+
+    @Test
     void confirmedCloseCancelsOnceAndRestoresStockOnce() {
         Fixture fixture = fixture(LocalDateTime.now(businessClock).minusSeconds(5));
         Sku sku = fixture.sku();
@@ -645,7 +805,6 @@ class PaymentFlowTests {
                 Integer.class, fixture.order().getId()));
         paymentService.expireOrder(fixture.order().getId());
         assertEquals(3, skuMapper.selectById(sku.getId()).getStock());
-        assertEquals(1, searchEvents(fixture.product()));
         assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM inventory_movements WHERE order_item_id IN (SELECT id FROM order_items WHERE order_id=?) AND reason='ORDER_CANCEL_RETURN'",
                 Integer.class, fixture.order().getId()));
@@ -694,7 +853,6 @@ class PaymentFlowTests {
         assertEquals(OrderStatus.CANCELLED, orderMapper.selectById(guarded.order().getId()).getStatus());
         assertEquals(PaymentAttemptStatus.CLOSED, paymentMapper.selectById(safe.getId()).getStatus());
         assertEquals(3, skuMapper.selectById(guarded.sku().getId()).getStock());
-        assertEquals(1, searchEvents(guarded.product()));
         assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM inventory_movements WHERE order_item_id IN (SELECT id FROM order_items WHERE order_id=?) AND reason='ORDER_CANCEL_RETURN'",
                 Integer.class, guarded.order().getId()));
@@ -709,7 +867,6 @@ class PaymentFlowTests {
         assertEquals(OrderStatus.UNPAID, orderMapper.selectById(legacy.order().getId()).getStatus());
         assertEquals(PaymentAttemptStatus.PENDING, paymentMapper.selectById(unsafe.getId()).getStatus());
         assertEquals(1, skuMapper.selectById(legacy.sku().getId()).getStock());
-        assertEquals(0, searchEvents(legacy.product()));
 
         Fixture awaitingQr = fixture(LocalDateTime.now(businessClock).minusSeconds(5));
         com.shiwushop.trade.entity.payment.PaymentAttempt qrStillValid = pendingAttempt(awaitingQr, true);
@@ -758,7 +915,6 @@ class PaymentFlowTests {
         assertEquals(OrderStatus.PAID, orderMapper.selectById(fixture.order().getId()).getStatus());
         assertEquals(PaymentAttemptStatus.SUCCESS, paymentMapper.selectById(attempt.getId()).getStatus());
         assertEquals(2L, productMapper.getSoldCount(fixture.product().getId()));
-        assertEquals(1, searchEvents(fixture.product()));
         assertEquals(1, skuMapper.selectById(fixture.sku().getId()).getStock());
         assertEquals(0, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM inventory_movements WHERE order_item_id IN (SELECT id FROM order_items WHERE order_id=?) AND reason='ORDER_CANCEL_RETURN'",
@@ -773,7 +929,6 @@ class PaymentFlowTests {
         assertEquals(0, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM inventory_movements WHERE order_item_id IN (SELECT id FROM order_items WHERE order_id=?) AND reason='ORDER_CANCEL_RETURN'",
                 Integer.class, fixture.order().getId()));
-        assertEquals(0, searchEvents(fixture.product()));
     }
 
     private com.shiwushop.trade.entity.payment.PaymentAttempt pendingAttempt(Fixture fixture, boolean guardedQr) {
@@ -802,16 +957,9 @@ class PaymentFlowTests {
         assertEquals(OrderStatus.CANCELLED, orderMapper.selectById(fixture.order().getId()).getStatus());
         assertNull(paymentMapper.selectLatest(fixture.order().getId()));
         assertEquals(3, skuMapper.selectById(fixture.sku().getId()).getStock());
-        assertEquals(1, searchEvents(fixture.product()));
         assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM inventory_movements WHERE order_item_id IN (SELECT id FROM order_items WHERE order_id=?) AND reason='ORDER_CANCEL_RETURN'",
                 Integer.class, fixture.order().getId()));
-    }
-
-    private int searchEvents(Product product) {
-        return jdbc.queryForObject(
-                "SELECT COUNT(*) FROM outbox_events WHERE event_type = 'SEARCH_PRODUCT_REFRESH' AND aggregate_id = ?",
-                Integer.class, product.getId());
     }
 
     private org.springframework.test.web.servlet.ResultActions notifyForm(String outTradeNo,

@@ -10,6 +10,9 @@ public interface MediaReadService {
     /** 已验证管理员读取申请中的私有资质图片。 */
     ImageFile readCredentialForReview(Long mediaId, Long reviewerId);
 
+    /** 管理员读取已由商品审核入口核对关联的待审商品图片。 */
+    ImageFile readProductImageForReview(Long mediaId, Long reviewerId);
+
     /**
      * @param resource 当前请求涉及的资源标识
      * @param mimeType 文件的媒体类型

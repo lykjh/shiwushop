@@ -12,8 +12,8 @@ import com.shiwushop.trade.mapper.cart.CartItemMapper;
 import com.shiwushop.trade.service.CartService;
 import lombok.RequiredArgsConstructor;
 import com.shiwushop.product.service.TradingProductService;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 
@@ -31,37 +31,34 @@ public class CartServiceImpl implements CartService {
     private static final int MAX_PURCHASE_LIMIT = 99;
     /** 校验 SKU 可售性和累计购买数量后添加到购物车；同一 SKU 已存在时累加数量。 */
     @Override
+    @Transactional
     public CartItemVO add(Long userId, CartAddDTO dto) {
         accountAccess.checkActive(userId);
-        Sku sku = products.findSku(dto.getSkuId());
-        if (sku == null) {
+        Long skuId = dto.getSkuId();
+        if (products.findSku(skuId) == null) {
             throw new BusinessException(404, "SKU不存在");
         }
 
-        CartItem existingItem=cartItemMapper.selectOne(
-                new LambdaQueryWrapper<CartItem>()
-                        .eq(CartItem::getSkuId,dto.getSkuId())
-                        .eq(CartItem::getUserId,userId)
-        );
-        int currentQuantity =existingItem != null ? existingItem.getQuantity() : 0;
-        int totalQuantity =currentQuantity + dto.getQuantity();
-        // 1. 校验最大限购
+        var key = new LambdaQueryWrapper<CartItem>()
+                .eq(CartItem::getSkuId, skuId)
+                .eq(CartItem::getUserId, userId);
+        CartItem existingItem = cartItemMapper.selectOne(key);
+        int currentQuantity = existingItem != null ? existingItem.getQuantity() : 0;
+        int totalQuantity = currentQuantity + dto.getQuantity();
         if (totalQuantity > MAX_PURCHASE_LIMIT) {
             throw new BusinessException(409, "该商品单次最多购买 99 件");
         }
-        String reason = products.unavailableReason(sku, products.findProduct(sku.getProductId()), totalQuantity);
-        if (reason != null) {
-            throw new BusinessException(409, reason);
+
+        cartItemMapper.insertOrUpdateCartItem(userId, skuId, dto.getQuantity());
+        CartItem item = cartItemMapper.selectOne(key);
+        if (item.getQuantity() > MAX_PURCHASE_LIMIT) {
+            throw new BusinessException(409, "该商品单次最多购买 99 件");
         }
-
-        CartItem item = new CartItem();
-        item.setUserId(userId);
-        item.setSkuId(dto.getSkuId());
-        item.setQuantity(dto.getQuantity());
-
-
-        cartItemMapper.insertOrUpdateCartItem(item.getUserId(), item.getSkuId(), item.getQuantity());
-        return toVO(item);
+        CartItemVO result = toVO(item);
+        if (!result.getAvailable()) {
+            throw new BusinessException(409, result.getUnavailableReason());
+        }
+        return result;
     }
 
     /** 批量读取购物车关联的商品、店铺、分类和规格，逐项标明当前不可购买原因。 */

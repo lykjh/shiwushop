@@ -1,5 +1,7 @@
 package com.shiwushop.integration.component.payment;
 
+import com.shiwushop.aftersale.dto.AfterSaleCreateDTO;
+import com.shiwushop.aftersale.service.AfterSaleService;
 import com.shiwushop.common.BusinessException;
 import com.shiwushop.marketing.service.MarketingOrderSettlement;
 import com.shiwushop.support.CommerceFixture;
@@ -32,9 +34,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doAnswer;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT, properties = {
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.autoconfigure.exclude=", "shop.member.enabled=false", "shop.marketing.enabled=false",
-        "server.port=18127",
         "spring.datasource.url=jdbc:mysql://127.0.0.1:24306/shiwushop_trade_test4_20261105b"
                 + "?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai",
         "spring.data.redis.host=127.0.0.1", "spring.data.redis.port=28379", "spring.data.redis.database=12",
@@ -56,6 +57,8 @@ class ZeroCashCancellationConcurrencyTest {
     OrderPaymentService payments;
     @Autowired
     ShipmentService shipments;
+    @Autowired
+    AfterSaleService sales;
     @MockitoSpyBean
     MarketingOrderSettlement promotions;
     @Autowired
@@ -111,21 +114,42 @@ class ZeroCashCancellationConcurrencyTest {
     @Test
     void cancellationAndShippingCannotBothWin() throws Exception {
         long order = zeroCashOrder();
+        assertEquals("409", cancelAfterSourceRead(order, () -> assertEquals(200, shipResult(order))));
+        assertEquals(0, count("SELECT COUNT(*) FROM after_sale_cases WHERE order_id=?", order));
+        assertEquals(1, count("SELECT COUNT(*) FROM shipments WHERE order_id=?", order));
+        assertStillPaid(order);
+    }
+
+    @Test
+    void requestCommittedBeforeOrderLockPreventsZeroCashCancellation() throws Exception {
+        long order = zeroCashOrder();
+        long item = jdbc.queryForObject("SELECT id FROM order_items WHERE order_id=?", Long.class, order);
+        var request = new AfterSaleCreateDTO("REFUND_ONLY", "提交退款申请",
+                List.of(new AfterSaleCreateDTO.Item(item, 1)));
+
+        assertEquals("409", cancelAfterSourceRead(order, () ->
+                sales.create(fixture.buyer.id(), order, "buyer-refund", request)));
+
+        assertEquals(1, count("SELECT COUNT(*) FROM after_sale_cases WHERE order_id=?", order));
+        assertEquals(1, count("SELECT COUNT(*) FROM after_sale_cases WHERE order_id=? AND status='REQUESTED'", order));
+        assertStillPaid(order);
+    }
+
+    private String cancelAfterSourceRead(long order, Runnable concurrentAction) throws Exception {
         var cancelThread = new AtomicReference<Thread>();
         var snapshotRead = new CountDownLatch(1);
-        var shipmentCommitted = new CountDownLatch(1);
+        var actionCommitted = new CountDownLatch(1);
         new TransactionTemplate(transactions).executeWithoutResult(ignored ->
                 doAnswer(invocation -> {
                     var source = invocation.callRealMethod();
                     if (Thread.currentThread() == cancelThread.get()) {
                         snapshotRead.countDown();
-                        if (!shipmentCommitted.await(10, TimeUnit.SECONDS))
-                            throw new IllegalStateException("发货等待超时");
+                        if (!actionCommitted.await(10, TimeUnit.SECONDS))
+                            throw new IllegalStateException("并发操作等待超时");
                     }
                     return source;
                 }).when(promotions).lockSource(order));
-        List<String> results;
-        try (var workers = Executors.newFixedThreadPool(2)) {
+        try (var workers = Executors.newSingleThreadExecutor()) {
             Future<String> cancel = workers.submit(() -> {
                 cancelThread.set(Thread.currentThread());
                 try {
@@ -136,34 +160,21 @@ class ZeroCashCancellationConcurrencyTest {
             });
             try {
                 assertTrue(snapshotRead.await(10, TimeUnit.SECONDS));
-                Future<String> ship = workers.submit(() -> String.valueOf(shipResult(order)));
-                String shipped = ship.get(10, TimeUnit.SECONDS);
-                shipmentCommitted.countDown();
-                results = List.of(cancel.get(10, TimeUnit.SECONDS), shipped);
+                concurrentAction.run();
             } finally {
-                shipmentCommitted.countDown();
+                actionCommitted.countDown();
             }
+            return cancel.get(10, TimeUnit.SECONDS);
         }
-        String fulfillment = jdbc.queryForObject("SELECT fulfillment_state FROM orders WHERE id=?", String.class,
-                order);
-        int stock = count("SELECT stock FROM skus WHERE id=?", fixture.sku);
-        assertEquals(List.of("409", "200"), results,
-                () -> "fulfillment=" + fulfillment + ", stock=" + stock
-                        + ", shipments=" + count("SELECT COUNT(*) FROM shipments WHERE order_id=?", order)
-                        + ", refunds=" + count("SELECT COUNT(*) FROM after_sale_cases WHERE order_id=?", order));
-        assertEquals("READY", fulfillment);
-        assertEquals(results.get(0).equals("CANCELLED") ? 1 : 0,
-                count("SELECT COUNT(*) FROM after_sale_cases WHERE order_id=?", order));
-        assertEquals(results.get(1).equals("200") ? 1 : 0,
-                count("SELECT COUNT(*) FROM shipments WHERE order_id=?", order));
-        assertEquals(results.get(0).equals("CANCELLED") ? 1 : 0,
-                count("SELECT COUNT(*) FROM inventory_movements WHERE order_item_id IN "
-                        + "(SELECT id FROM order_items WHERE order_id=?) AND reason='REFUND_RETURN'", order));
-        assertEquals(results.get(0).equals("CANCELLED") ? 1 : 0,
-                count("SELECT COUNT(*) FROM audit_events WHERE action='ZERO_CASH_CANCELLED' "
-                        + "AND target_id IN (SELECT id FROM after_sale_cases WHERE order_id=?)", order));
-        assertEquals(results.get(0).equals("CANCELLED") ? 20 : 19,
-                count("SELECT stock FROM skus WHERE id=?", fixture.sku));
+    }
+
+    private void assertStillPaid(long order) {
+        assertEquals("READY", jdbc.queryForObject("SELECT fulfillment_state FROM orders WHERE id=?", String.class, order));
+        assertEquals(0, count("SELECT COUNT(*) FROM inventory_movements WHERE order_item_id IN "
+                + "(SELECT id FROM order_items WHERE order_id=?) AND reason='REFUND_RETURN'", order));
+        assertEquals(0, count("SELECT COUNT(*) FROM audit_events WHERE action='ZERO_CASH_CANCELLED' "
+                + "AND target_id IN (SELECT id FROM after_sale_cases WHERE order_id=?)", order));
+        assertEquals(19, count("SELECT stock FROM skus WHERE id=?", fixture.sku));
         assertEquals(0, count("SELECT COUNT(*) FROM payment_attempts WHERE order_id=?", order));
     }
 
@@ -209,7 +220,7 @@ class ZeroCashCancellationConcurrencyTest {
     private long zeroCashOrder() throws Exception {
         long order = fixture.order("zero-cancel-concurrency");
         // 将真实下单夹具切到零现金已结算状态，隔离本测试所需的交易竞态。
-        jdbc.update("UPDATE orders SET status='PAID', settlement_kind='ZERO_CASH', total_amount=0, "
+        jdbc.update("UPDATE orders SET status='PAID', settlement_kind='ZERO_CASH', pricing_version=1, total_amount=0, "
                 + "original_amount=19.90, discount_amount=19.90, paid_at=NOW(), pay_expires_at=NULL WHERE id=?", order);
         jdbc.update("UPDATE order_items SET original_unit_price=19.90, discount_amount=19.90, "
                 + "payable_amount=0 WHERE order_id=?", order);

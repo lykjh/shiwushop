@@ -1,7 +1,6 @@
 package com.shiwushop.product.vo.product;
 
-import com.shiwushop.product.entity.brand.Brand;
-import com.shiwushop.merchant.entity.shop.Shop;
+import com.shiwushop.product.vo.query.product.PublicProductRow;
 
 import java.math.BigDecimal;
 
@@ -33,6 +32,13 @@ public record PublicProductVO(
     /** 是否无可售库存。 */
     boolean soldOut
 ) {
+
+    public static PublicProductVO from(PublicProductRow row) {
+        return new PublicProductVO(row.getId(), row.getName(), row.getCoverMediaId(),
+                row.getBrandId() == null ? null : new Brand(row.getBrandId(), row.getBrandName()),
+                new Shop(row.getShopId(), row.getShopName()),
+                row.getStartingPrice(), row.getSoldCount(), Boolean.TRUE.equals(row.getSoldOut()));
+    }
 
     /**
      * @param id 品牌 ID

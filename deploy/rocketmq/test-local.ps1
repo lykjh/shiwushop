@@ -17,7 +17,7 @@ if ($Suite -eq 'specialist') {
     $groupResult
     if ($LASTEXITCODE -or ($groupResult -join "`n") -match 'SubCommandException') { throw '独立 DLQ 探针组初始化失败' }
     $arguments += '-Dshop.shipment.expiry-enabled=false'
-    $arguments += '-Dtest=ShipmentRocketLiveIT,ShipmentRocketBrokerIT,ShipmentRocketPublisherTest,ShipmentRocketConfigTest,ShipmentRocketHealthTest,ShipmentConfirmConsumerTest,ShipmentOutboxPublisherTest,ShipmentOutboxClaimTests,ShipmentFlowTests,ShipmentConcurrencyTests,ShipmentHttpTest'
+    $arguments += '-Dtest=ShipmentRocketLiveIT,ShipmentRocketBrokerIT,ShipmentRocketPublisherTest,ShipmentRocketConfigTest,ShipmentRocketHealthTest,ShipmentConfirmConsumerTest,ShipmentSignedTransactionTest,ShipmentSigningTest,ShipmentFlowTests,ShipmentConcurrencyTests,ShipmentHttpTest'
 }
 if ($Suite -eq 'system') {
     $arguments[2] = 'test'

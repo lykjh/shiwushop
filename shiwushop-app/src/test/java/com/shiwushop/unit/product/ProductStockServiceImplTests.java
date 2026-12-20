@@ -1,7 +1,6 @@
 package com.shiwushop.unit.product;
 
 import com.shiwushop.common.BusinessException;
-import com.shiwushop.common.outbox.OutboxEventMapper;
 import com.shiwushop.merchant.service.MerchantShopAccess;
 import com.shiwushop.product.entity.inventory.MarketingInventoryMovement;
 import com.shiwushop.product.entity.product.Product;
@@ -9,7 +8,12 @@ import com.shiwushop.product.entity.product.Sku;
 import com.shiwushop.product.mapper.product.InventoryMovementMapper;
 import com.shiwushop.product.mapper.product.ProductMapper;
 import com.shiwushop.product.mapper.product.SkuMapper;
+import com.shiwushop.product.dto.inventory.InventoryMovementReason;
+import com.shiwushop.product.mapper.product.InventoryMovementMapper.StockReturn;
+import com.shiwushop.product.vo.stock.ReturnLine;
+import com.shiwushop.product.vo.stock.ProductSale;
 import com.shiwushop.product.service.impl.ProductStockServiceImpl;
+import com.shiwushop.product.vo.stock.OrderDeduction;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -23,9 +27,9 @@ class ProductStockServiceImplTests {
     final SkuMapper skus = mock(SkuMapper.class);
     final ProductMapper products = mock(ProductMapper.class);
     final InventoryMovementMapper movements = mock(InventoryMovementMapper.class);
-    final OutboxEventMapper outbox = mock(OutboxEventMapper.class);
+
     final MerchantShopAccess shops = mock(MerchantShopAccess.class);
-    final ProductStockServiceImpl service = new ProductStockServiceImpl(skus, products, movements, outbox, shops);
+    final ProductStockServiceImpl service = new ProductStockServiceImpl(skus, products, movements, shops);
 
     private void marketingSku(int stock, String status) {
         Sku sku = new Sku();
@@ -46,7 +50,6 @@ class ProductStockServiceImplTests {
     void marketingAllocationWritesOneNormalMovementAndReturnsOriginalBalanceOnReplay() {
         marketingSku(5, "ACTIVE");
         when(skus.decreaseStock(7L, 2)).thenReturn(1);
-        when(outbox.insertSearchProductRefresh(8L)).thenReturn(1);
         when(movements.insertMarketing(any())).thenAnswer(call -> {
             MarketingInventoryMovement row = call.getArgument(0);
             row.setId(31L);
@@ -66,7 +69,6 @@ class ProductStockServiceImplTests {
         assertEquals(3, replay.normalBalanceAfter());
         assertTrue(replay.replayed());
         verify(skus, times(1)).decreaseStock(7L, 2);
-        verify(outbox, times(1)).insertSearchProductRefresh(8L);
         assertEquals(409, assertThrows(BusinessException.class, () ->
                 service.moveNormalForMarketing(4L, 7L, 11L, -1, "Req:1", "MARKETING_ALLOCATE")).getCode());
         assertEquals(409, assertThrows(BusinessException.class, () ->
@@ -89,7 +91,6 @@ class ProductStockServiceImplTests {
     void marketingReleaseReturnsAvailableStockAndKeepsOperationKeysCaseSensitive() {
         marketingSku(4, "STOPPED");
         when(skus.increaseStock(7L, 3)).thenReturn(1);
-        when(outbox.insertSearchProductRefresh(8L)).thenReturn(1);
         when(movements.insertMarketing(any())).thenAnswer(call -> {
             MarketingInventoryMovement row = call.getArgument(0);
             row.setId(32L);
@@ -116,7 +117,6 @@ class ProductStockServiceImplTests {
         assertEquals(409, assertThrows(BusinessException.class, () ->
                 service.moveNormalForMarketing(4L, 7L, 11L, -1, "shared-key", "MARKETING_ALLOCATE"))
                 .getCode());
-        verifyNoInteractions(outbox);
     }
 
     @Test
@@ -128,7 +128,6 @@ class ProductStockServiceImplTests {
             row.setId(33L);
             return 1;
         });
-        when(outbox.insertSearchProductRefresh(8L)).thenReturn(1);
 
         var result = service.moveNormalForMarketing(4L, 7L, 11L, -10_001,
                 "larger-pool", "MARKETING_ALLOCATE");
@@ -138,42 +137,70 @@ class ProductStockServiceImplTests {
 
     @Test
     void orderDeductionWritesTheMatchingLedgerEntry() {
-        when(skus.decreaseStock(7L, 2)).thenReturn(1);
-        service.deductForOrder(7L, 9L, 2, 8, "CHECKOUT_DEDUCT:5:7");
+        var lines = List.of(new OrderDeduction(7L, 9L, 2, 8), new OrderDeduction(8L, 10L, 3, 0));
+        when(skus.deductForOrder(lines)).thenReturn(2);
+        when(movements.insertOrderDeductions(5L, lines)).thenReturn(2);
+        service.deductForOrder(5L, lines);
         var order = inOrder(skus, movements);
-        order.verify(skus).decreaseStock(7L, 2);
-        order.verify(movements).insertOrderDeduct(7L, 9L, -2, 8, "CHECKOUT_DEDUCT:5:7");
+        order.verify(skus).deductForOrder(lines);
+        order.verify(movements).insertOrderDeductions(5L, lines);
     }
 
     @Test
-    void insufficientStockNeverWritesALedgerEntry() {
-        assertEquals(409, assertThrows(BusinessException.class,
-                () -> service.deductForOrder(7L, 9L, 2, 8, "CHECKOUT_DEDUCT:5:7")).getCode());
+    void partialStockDeductionNeverWritesALedgerEntry() {
+        var lines = List.of(new OrderDeduction(7L, 9L, 2, 8), new OrderDeduction(8L, 10L, 3, 0));
+        when(skus.deductForOrder(lines)).thenReturn(1);
+        assertEquals(409, assertThrows(BusinessException.class, () -> service.deductForOrder(5L, lines)).getCode());
         verifyNoInteractions(movements);
     }
 
     @Test
-    void cancellationAndRefundKeepTheirDifferentLedgerReasons() {
-        when(skus.increaseStock(7L, 2)).thenReturn(1);
-        when(skus.selectStock(7L)).thenReturn(10);
-        service.returnCancelledOrder(7L, 9L, 2, "ORDER_CANCEL_RETURN:5:9");
-        service.returnRefund(7L, 9L, 2, "REFUND_SUCCESS:6:9");
-        verify(movements).insertOrderCancelReturn(7L, 9L, 2, 10, "ORDER_CANCEL_RETURN:5:9");
-        verify(movements).insertRefundReturn(7L, 9L, 2, 10, "REFUND_SUCCESS:6:9");
+    void missingMovementAbortsCheckout() {
+        var lines = List.of(new OrderDeduction(7L, 9L, 2, 8));
+        when(skus.deductForOrder(lines)).thenReturn(1);
+        assertEquals(409, assertThrows(BusinessException.class, () -> service.deductForOrder(5L, lines)).getCode());
     }
 
     @Test
-    void searchRefreshDeduplicatesProductsAndPropagatesPersistenceFailure() {
-        when(outbox.insertSearchProductRefresh(7L)).thenReturn(1);
-        service.refreshProducts(List.of(7L, 7L));
-        verify(outbox).insertSearchProductRefresh(7L);
-        assertThrows(IllegalStateException.class, () -> service.refreshProducts(List.of(8L)));
+    void cancellationAndRefundKeepTheirDifferentLedgerReasons() {
+        var sku = new Sku();
+        sku.setId(7L);
+        sku.setStock(8);
+        when(skus.selectForUpdateByIds(List.of(7L))).thenReturn(List.of(sku));
+        when(skus.restoreStock(List.of(sku))).thenReturn(1);
+        when(movements.insertReturns(any(), anyList())).thenReturn(1);
+
+        var cancel = new ReturnLine(7L, 9L, 2, "ORDER_CANCEL_RETURN:5:9");
+        var refund = new ReturnLine(7L, 9L, 2, "REFUND_SUCCESS:6:9");
+        service.returnCancelledOrder(List.of(cancel));
+        assertEquals(10, sku.getStock());
+        service.returnRefund(List.of(refund));
+        verify(movements).insertReturns(InventoryMovementReason.ORDER_CANCEL_RETURN,
+                List.of(new StockReturn(cancel, 10)));
+        verify(movements).insertReturns(InventoryMovementReason.REFUND_RETURN,
+                List.of(new StockReturn(refund, 12)));
+    }
+
+    @Test
+    void missingSkuOrOverflowCannotPartiallyRestoreStock() {
+        var sku = new Sku();
+        sku.setId(7L);
+        sku.setStock(Integer.MAX_VALUE - 1);
+        when(skus.selectForUpdateByIds(anyList())).thenReturn(List.of(sku));
+        var first = new ReturnLine(7, 1, 1, "REFUND_SUCCESS:5:1");
+        for (long id : List.of(8L, 7L)) {
+            var second = new ReturnLine(id, 2, 1, "REFUND_SUCCESS:5:2");
+            assertEquals(409, assertThrows(BusinessException.class,
+                    () -> service.returnRefund(List.of(first, second))).getCode());
+        }
+        verify(skus, never()).restoreStock(anyList());
+        verifyNoInteractions(movements);
     }
 
     @Test
     void saleUpdatesOnlyTheSoldCount() {
-        service.recordSale(7L, 2);
-        verify(products).increaseSoldCount(7L, 2);
-        verifyNoInteractions(skus, movements, outbox);
+        service.recordSales(List.of(new ProductSale(8L, 3), new ProductSale(7L, 2), new ProductSale(8L, 4)));
+        verify(products).increaseSoldCounts(List.of(new ProductSale(7, 2), new ProductSale(8, 7)));
+        verifyNoInteractions(skus, movements);
     }
 }

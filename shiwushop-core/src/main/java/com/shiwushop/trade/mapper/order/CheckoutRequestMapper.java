@@ -6,10 +6,12 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Update;
 
 import java.util.List;
-import java.util.Map;
 
 /** 保存结算请求的幂等状态及它创建的订单。 */
 public interface CheckoutRequestMapper {
+    record Request(long id, String requestHash, String status) {}
+
+
     /** 按用户和请求键登记正在处理的结算请求及参数摘要。 */
     @Insert("""
             INSERT INTO checkout_requests (user_id, idempotency_key, request_hash, status)
@@ -19,10 +21,10 @@ public interface CheckoutRequestMapper {
                          @Param("hash") byte[] hash);
 
     /** 按用户和请求键加锁读取结算请求。 */
-    Map<String, Object> selectForUpdate(@Param("userId") Long userId, @Param("key") String key);
+    Request selectForUpdate(@Param("userId") Long userId, @Param("key") String key);
 
     /** 按用户和请求键读取已经存在的结算记录。 */
-    Map<String, Object> selectExisting(@Param("userId") Long userId, @Param("key") String key);
+    Request selectExisting(@Param("userId") Long userId, @Param("key") String key);
 
     /** 将生成的订单关联到本次结算请求。 */
     @Insert("INSERT INTO checkout_request_orders (checkout_request_id, order_id) VALUES (#{requestId}, #{orderId})")

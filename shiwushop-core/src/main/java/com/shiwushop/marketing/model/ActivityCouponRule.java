@@ -18,6 +18,7 @@ import java.time.ZoneOffset;
  * @param memberLevelCode 当前或成交时对应的会员等级代码
  */
 public record ActivityCouponRule(
+    Long activityId,
     /** 单张优惠券面额，单位元。 */
     BigDecimal faceAmount,
     /** 享受该优惠所需的门槛金额，单位元。 */

@@ -1,6 +1,6 @@
 package com.shiwushop.integration.aftersale;
 
-import com.shiwushop.payment.service.impl.LocalSimulationGateway;
+import com.shiwushop.trade.service.impl.LocalSimulationGateway;
 import com.shiwushop.support.CommerceFixture;
 import com.shiwushop.support.PaymentHttpFixture;
 import org.junit.jupiter.api.Test;

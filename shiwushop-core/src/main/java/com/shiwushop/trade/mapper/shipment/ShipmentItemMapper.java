@@ -1,5 +1,7 @@
 package com.shiwushop.trade.mapper.shipment;
 
+import com.shiwushop.trade.dto.shipment.ShipmentPackageCreateDTO;
+import com.shiwushop.trade.entity.shipment.ShipmentAllocation;
 import com.shiwushop.trade.entity.shipment.ShipmentItem;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
@@ -10,36 +12,49 @@ import java.util.List;
 
 /** 保存包裹明细，并按退款结果核算应发和已收件数。 */
 public interface ShipmentItemMapper {
-    /** 写入运单所包含的指定订单项及发货件数。 */
-    @Insert("INSERT INTO shipment_items (shipment_id,order_item_id,quantity) VALUES (#{shipmentId},#{orderItemId},#{quantity})")
-    int insert(@Param("shipmentId") Long shipmentId, @Param("orderItemId") Long orderItemId,
-               @Param("quantity") int quantity);
+    @Insert("""
+            <script>
+            INSERT INTO shipment_items (shipment_id,order_item_id,quantity) VALUES
+            <foreach collection="lines" item="line" separator=",">
+                (#{shipmentId},#{line.orderItemId},#{line.quantity})
+            </foreach>
+            </script>
+            """)
+    int insertLines(@Param("shipmentId") Long shipmentId, @Param("lines") List<ShipmentPackageCreateDTO.Item> lines);
 
     /** 按订单项 ID 顺序读取包裹明细。 */
     @Select("SELECT shipment_id AS shipmentId,order_item_id AS orderItemId,quantity "
             + "FROM shipment_items WHERE shipment_id=#{shipmentId} ORDER BY order_item_id")
     List<ShipmentItem> selectForShipment(@Param("shipmentId") Long shipmentId);
 
-    /** 汇总指定订单项在各包裹中的已发货件数。 */
-    @Select("SELECT COALESCE(SUM(quantity),0) FROM shipment_items WHERE order_item_id=#{orderItemId}")
-    int shippedQuantity(@Param("orderItemId") Long orderItemId);
+    record Shippable(Long orderItemId, int quantity) {}
 
-    /** 读取指定包裹的订单项件数，找不到明细时返回空值。 */
-    @Select("SELECT COALESCE(quantity,0) FROM shipment_items WHERE shipment_id=#{shipmentId} "
-            + "AND order_item_id=#{orderItemId}")
-    Integer quantityOrNull(@Param("shipmentId") Long shipmentId, @Param("orderItemId") Long orderItemId);
+    /** 分别合计发货和未发货退款，避免同一商品的多个包裹与多个退款相乘。 */
+    @Select("""
+            SELECT i.id AS order_item_id,
+                   i.quantity - COALESCE(sent.quantity, 0) - COALESCE(refunded.quantity, 0) AS quantity
+            FROM order_items i
+            LEFT JOIN (
+                SELECT si.order_item_id, SUM(si.quantity) AS quantity
+                FROM shipments s JOIN shipment_items si ON si.shipment_id=s.id
+                WHERE s.order_id=#{orderId} GROUP BY si.order_item_id
+            ) sent ON sent.order_item_id=i.id
+            LEFT JOIN (
+                SELECT ai.order_item_id, SUM(ai.quantity) AS quantity
+                FROM after_sale_cases c JOIN after_sale_items ai ON ai.case_id=c.id
+                WHERE c.order_id=#{orderId} AND c.status='REFUNDED' AND ai.source_kind='UNSHIPPED'
+                GROUP BY ai.order_item_id
+            ) refunded ON refunded.order_item_id=i.id
+            WHERE i.order_id=#{orderId} ORDER BY i.id
+            """)
+    List<Shippable> availableForOrder(@Param("orderId") Long orderId);
 
-    /** 读取指定包裹的订单项件数，找不到明细时返回零。 */
-    default int quantity(Long shipmentId, Long orderItemId) {
-        Integer value = quantityOrNull(shipmentId, orderItemId);
-        return value == null ? 0 : value;
-    }
-
-    /** 汇总订单项中尚未发货且已退款的件数。 */
-    @Select("SELECT COALESCE(SUM(ai.quantity),0) FROM after_sale_items ai "
-            + "JOIN after_sale_cases c ON c.id=ai.case_id AND c.status='REFUNDED' "
-            + "WHERE ai.order_item_id=#{orderItemId} AND ai.source_kind='UNSHIPPED'")
-    int refundedUnshippedQuantity(@Param("orderItemId") Long orderItemId);
+    @Select("""
+            SELECT i.shipment_id, i.order_item_id, i.quantity, s.allocation_state, s.status, s.confirmed_at
+            FROM shipments s JOIN shipment_items i ON i.shipment_id=s.id
+            WHERE s.order_id=#{orderId} ORDER BY s.id, i.order_item_id
+            """)
+    List<ShipmentAllocation> allocations(@Param("orderId") Long orderId);
 
     /** 计算订单扣除已退款数量后仍应履约的件数。 */
     @Select("SELECT COALESCE(SUM(i.quantity),0)-COALESCE((SELECT SUM(ai.quantity) "

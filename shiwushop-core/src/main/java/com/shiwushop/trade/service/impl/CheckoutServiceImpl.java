@@ -1,8 +1,10 @@
 package com.shiwushop.trade.service.impl;
 
+import com.shiwushop.product.vo.stock.OrderDeduction;
 import com.shiwushop.marketing.ActivityContentHash;
 import com.shiwushop.marketing.MarketingSettings;
 import com.shiwushop.marketing.service.MarketingOrderSettlement;
+import com.shiwushop.marketing.service.MarketingOrderSettlement.Reservation;
 import com.shiwushop.marketing.vo.MarketingOrderSource;
 import com.shiwushop.member.dto.RewardLine;
 
@@ -34,6 +36,7 @@ import lombok.RequiredArgsConstructor;
 import com.shiwushop.user.service.AddressService;
 import com.shiwushop.product.service.TradingProductService;
 import com.shiwushop.product.service.ProductStockService;
+import com.shiwushop.product.vo.stock.ProductSale;
 import com.shiwushop.merchant.service.ShopService;
 import com.shiwushop.member.service.MemberRewardService;
 import org.springframework.dao.DuplicateKeyException;
@@ -107,35 +110,36 @@ public class CheckoutServiceImpl implements CheckoutService {
         }
         String content = "CART|" + dto.getCartItemIds().stream().sorted().toList()
                 + "|" + dto.getAddressId() + "|" + dto.getConfirmedTotal().stripTrailingZeros().toPlainString();
-        String requestContent = content + promotionRequest(dto.getQuoteHash(), dto.getShopChoices());
-        CheckoutVO existing = completedCheckoutIfPresent(userId, dto.getIdempotencyKey(), requestContent);
+        byte[] hash = requestHash(content + promotionRequest(dto.getQuoteHash(), dto.getShopChoices()));
+        CheckoutVO existing = completedCheckoutIfPresent(userId, dto.getIdempotencyKey(), hash);
         if (existing != null)
             return existing;
-        List<Long> skuIds = new ArrayList<>();
-        for (Long id : dto.getCartItemIds()) {
-            CartItem item = cartItemMapper.selectById(id);
-            if (item == null || !userId.equals(item.getUserId()))
-                throw new BusinessException(404, "购物车商品不存在");
-            skuIds.add(item.getSkuId());
-        }
-        lockCheckoutShops(skuIds);
-        Long requestId = beginCheckout(userId, dto.getIdempotencyKey(), requestContent);
-        if (requestId < 0)
-            return completedCheckout(-requestId);
+        List<Long> ids = dto.getCartItemIds();
+        var preview = cartItemMapper.selectOwned(userId, ids);
+        if (preview.size() != ids.size())
+            throw new BusinessException(404, "购物车商品不存在");
+        var locked = products.lockCheckoutShops(preview.stream().map(CartItem::getSkuId).toList());
+        CheckoutStart start = beginCheckout(userId, dto.getIdempotencyKey(), hash);
+        if (start.replay())
+            return completedCheckout(start.id());
+        long requestId = start.id();
         Address address = addresses.forCheckout(userId, dto.getAddressId());
 
-        List<CartItem> selected = new ArrayList<>();
-        for (Long id : dto.getCartItemIds().stream().sorted().toList()) {
-            CartItem item = cartItemMapper.selectOwnedForUpdate(userId, id);
-            if (item == null)
-                throw new BusinessException(404, "购物车商品不存在");
-            selected.add(item);
+        var selected = cartItemMapper.lockOwned(userId, ids);
+        if (selected.size() != ids.size())
+            throw new BusinessException(404, "购物车商品不存在");
+        // 两次读取均按购物车主键排序。数量以锁定值为准，绑定变化则必须重新确认。
+        for (int i = 0; i < selected.size(); i++) {
+            if (!selected.get(i).getSkuId().equals(preview.get(i).getSkuId()))
+                throw new BusinessException(409, "购物车商品已变化，请重新确认");
         }
-        return placeOrders(userId, address, selected, dto.getConfirmedTotal(), requestId, dto.getQuoteHash(),
-                dto.getShopChoices());
+        CheckoutVO result = placeOrders(userId, address, selected, dto.getConfirmedTotal(), requestId,
+                dto.getQuoteHash(), dto.getShopChoices(), locked);
+        if (cartItemMapper.deleteOwned(userId, ids) != ids.size())
+            throw new BusinessException(409, "购物车商品已变化，请重新确认");
+        return result;
     }
 
-    /** 将直接购买转换为临时结算项；复用订单、库存及幂等处理，不写购物车。 */
     @Override
     @Transactional
     public CheckoutVO checkoutDirect(Long userId, DirectCheckoutDTO dto) {
@@ -147,20 +151,21 @@ public class CheckoutServiceImpl implements CheckoutService {
             throw new BusinessException(400, "普通下单不能指定专属活动或积分");
         String content = "DIRECT|" + dto.getSkuId() + "|" + dto.getQuantity()
                 + "|" + dto.getAddressId() + "|" + dto.getConfirmedTotal().stripTrailingZeros().toPlainString();
-        String requestContent = content + promotionRequest(dto.getQuoteHash(), dto.getShopChoices());
-        CheckoutVO existing = completedCheckoutIfPresent(userId, dto.getIdempotencyKey(), requestContent);
+        byte[] hash = requestHash(content + promotionRequest(dto.getQuoteHash(), dto.getShopChoices()));
+        CheckoutVO existing = completedCheckoutIfPresent(userId, dto.getIdempotencyKey(), hash);
         if (existing != null)
             return existing;
-        lockCheckoutShops(List.of(dto.getSkuId()));
-        Long requestId = beginCheckout(userId, dto.getIdempotencyKey(), requestContent);
-        if (requestId < 0)
-            return completedCheckout(-requestId);
+        var locked = products.lockCheckoutShops(List.of(dto.getSkuId()));
+        CheckoutStart start = beginCheckout(userId, dto.getIdempotencyKey(), hash);
+        if (start.replay())
+            return completedCheckout(start.id());
+        long requestId = start.id();
         Address address = addresses.forCheckout(userId, dto.getAddressId());
         CartItem item = new CartItem();
         item.setSkuId(dto.getSkuId());
         item.setQuantity(dto.getQuantity());
         return placeOrders(userId, address, List.of(item), dto.getConfirmedTotal(), requestId, dto.getQuoteHash(),
-                dto.getShopChoices());
+                dto.getShopChoices(), locked);
     }
 
     private CheckoutVO checkoutActivity(Long userId, DirectCheckoutDTO dto) {
@@ -179,7 +184,8 @@ public class CheckoutServiceImpl implements CheckoutService {
                 + dto.getSkuId() + "|" + dto.getQuantity() + "|" + dto.getGroupId() + "|"
                 + dto.getBargainId() + "|" + dto.getAddressId() + "|"
                 + dto.getConfirmedTotal().stripTrailingZeros().toPlainString() + "|" + dto.getConfirmedPointUnits();
-        CheckoutVO existing = completedCheckoutIfPresent(userId, dto.getIdempotencyKey(), content);
+        byte[] hash = requestHash(content);
+        CheckoutVO existing = completedCheckoutIfPresent(userId, dto.getIdempotencyKey(), hash);
         if (existing != null)
             return existing;
         Sku listed = products.findSku(dto.getSkuId());
@@ -189,10 +195,15 @@ public class CheckoutServiceImpl implements CheckoutService {
         if (listedProduct == null)
             throw new BusinessException(404, "商品不存在");
         Long shopId = listedProduct.getShopId();
-        Long ownerAtOrder = shops.lockById(shopId).getOwnerUserId();
-        Long requestId = beginCheckout(userId, dto.getIdempotencyKey(), content);
-        if (requestId < 0)
-            return completedCheckout(-requestId);
+        // FLASH 共享读协调转店、停业，买家之间不互斥。
+        Long ownerAtOrder = ("FLASH".equals(dto.getBusinessType())
+                ? shops.shareById(shopId) : shops.lockById(shopId)).getOwnerUserId();
+        CheckoutStart start = beginCheckout(userId, dto.getIdempotencyKey(), hash);
+        if (start.replay())
+            return completedCheckout(start.id());
+        long requestId = start.id();
+        // 与支付一致，先取得会员锁，再锁活动计数，避免会员初始化与秒杀互相等待。
+        memberRewards.prepareOrder(userId);
         MarketingOrderSource source = settlement.prepareSource(userId, dto.getBusinessType(),
                 dto.getActivitySkuId(), dto.getQuantity(), dto.getGroupId(), dto.getBargainId(),
                 dto.getIdempotencyKey());
@@ -215,7 +226,9 @@ public class CheckoutServiceImpl implements CheckoutService {
         if (source.expiresAt() == null || !now.isBefore(source.expiresAt()))
             throw new BusinessException(409, "活动已结束");
         if (source.expiresAt().isBefore(deadline))
-            deadline = source.expiresAt();
+            deadline = source.expiresAt().withNano(0);
+        if (!internallyPaid && !now.isBefore(deadline))
+            throw new BusinessException(409, "活动已结束");
         Order order = new Order();
         order.setUserId(userId);
         order.setShopId(shopId);
@@ -235,9 +248,12 @@ public class CheckoutServiceImpl implements CheckoutService {
             order.setPayExpiresAt(deadline);
         snapshotAddress(order, userId, address);
         orderMapper.insert(order);
-        memberRewards.prepareOrder(userId);
-        Product product = products.requireMarketableProductForUpdate(shopId, source.productId());
-        Sku sku = products.lockSku(source.skuId());
+        // 共享读仅用于现金秒杀，其他活动保留原有锁语义。
+        boolean sharedFlash = "FLASH".equals(source.businessType()) && !internallyPaid;
+        Product product = sharedFlash
+                ? products.requireMarketableProductForShare(shopId, source.productId())
+                : products.requireMarketableProductForUpdate(shopId, source.productId());
+        Sku sku = sharedFlash ? products.shareSku(source.skuId()) : products.lockSku(source.skuId());
         if (sku == null || !Objects.equals(sku.getProductId(), product.getId())
                 || !"ACTIVE".equals(sku.getStatus()))
             throw new BusinessException(409, "SKU已停售");
@@ -257,22 +273,22 @@ public class CheckoutServiceImpl implements CheckoutService {
         item.setItemKind(pointsOrder ? "REDEEM" : "SALE");
         item.setSourceActivityId(source.activityId());
         orderItemMapper.insert(item);
-        settlement.reserve(order.getId(), shopId, userId, internallyPaid ? now : deadline, null,
-                Map.of(sku.getId(), item.getId()), List.of(), source.participationId());
+        settlement.reserveActivity(new Reservation(order.getId(), shopId, userId, internallyPaid ? now : deadline),
+                item.getId(), source.participationId());
         memberRewards.orderCreated(userId, ownerAtOrder, now,
                 List.of(new RewardLine(item.getId(), source.cashTotal(), BigDecimal.ZERO)));
         if (internallyPaid) {
-            settlement.finish(order.getId(), userId, true);
+            settlement.confirmPaid(order.getId(), userId);
             if (source.groupId() != null)
                 orderMapper.releaseSucceededGroup(source.groupId());
-            stock.recordSale(product.getId(), source.quantity());
+            stock.recordSales(List.of(new ProductSale(product.getId(), source.quantity())));
         }
-        stock.refreshProducts(List.of(product.getId()));
         addresses.markUsed(userId, address.getId(), now);
         checkoutRequestMapper.linkOrder(requestId, order.getId());
         checkoutRequestMapper.markCompleted(requestId);
         BusinessEventLog.committed("trade", "order_created", "order", order.getId());
-        return new CheckoutVO(List.of(CheckoutVO.PlacedOrder.from(order)), source.cashTotal(), 0);
+        // 付款期限以落库精度为准，首次和重试共用响应读取路径。
+        return completedCheckout(requestId);
     }
 
     /**
@@ -281,82 +297,78 @@ public class CheckoutServiceImpl implements CheckoutService {
      */
     private CheckoutVO placeOrders(Long userId, Address address, List<CartItem> selected,
                                    BigDecimal confirmedTotal, Long requestId, String quoteHash,
-                                   List<ShopChoice> choices) {
+                                   List<ShopChoice> choices, TradingProductService.CheckoutShops locked) {
         if (quoteHash != null && !marketing.enabled())
             throw new BusinessException(409, "营销结算未启用");
-        Map<Long, List<CheckoutLine>> byShop = new LinkedHashMap<>();
-        // 店铺锁必须先于 SKU；否则与商家改价的店铺→SKU锁顺序相反。
-        Set<Long> shopIds = new TreeSet<>();
-        for (CartItem item : selected) {
-            Sku sku = products.findSku(item.getSkuId());
-            if (sku == null)
-                throw new BusinessException(404, "SKU不存在");
-            shopIds.add(products.findProduct(sku.getProductId()).getShopId());
-        }
-        Map<Long, Long> owners = new HashMap<>();
-        for (Long shopId : shopIds)
-            owners.put(shopId, shops.lockById(shopId).getOwnerUserId());
         String level = memberRewards.prepareOrder(userId);
-        BigDecimal total = BigDecimal.ZERO;
-        // 固定 SKU 加锁顺序，降低不同结算请求交叉锁定时的死锁概率。
-        for (CartItem item : selected.stream().sorted(Comparator.comparing(CartItem::getSkuId)).toList()) {
-            Sku sku = products.lockSku(item.getSkuId());
-            if (sku == null)
-                throw new BusinessException(404, "SKU不存在");
-            Product product = products.findProduct(sku.getProductId());
-            String reason = products.unavailableReason(sku, product, item.getQuantity());
-            if (reason != null) {
-                throw new BusinessException(409, reason,
-                        Map.of(REASON, "库存不足".equals(reason) ? "OUT_OF_STOCK" : "UNAVAILABLE",
-                                "skuId", item.getSkuId()), null);
-            }
-            total = total.add(sku.getPrice().multiply(BigDecimal.valueOf(item.getQuantity())));
-            byShop.computeIfAbsent(product.getShopId(), ignored -> new ArrayList<>())
-                    .add(new CheckoutLine(item, sku, product));
-        }
-        MarketingPricingService.Price priced = null;
+        Map<Long, List<CheckoutLine>> byShop = checkoutLines(selected, locked);
+        BigDecimal total = byShop.values().stream().flatMap(List::stream)
+                .map(CheckoutLine::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        Map<Long, QuoteVO.Shop> prices = Map.of();
+        Map<Long, List<MarketingPricingService.Allocation>> discounts = Map.of();
         if (marketing.enabled()) {
-            if (level == null)
-                throw new BusinessException(409, "营销结算需要启用会员");
-            var input = byShop.entrySet().stream().flatMap(group -> group.getValue().stream().map(line ->
-                    new MarketingPricingService.Line(line.sku().getId(), group.getKey(), owners.get(group.getKey()),
-                            line.item().getQuantity(), line.sku().getPrice()))).toList();
-            priced = pricing.price(userId, level, input, choices == null ? List.of() : choices,
-                    CheckoutQuoteServiceImpl.addressHash(contentHash, address), true);
+            var priced = price(userId, address, level, byShop, choices);
             total = priced.quote().totalAmount();
             if ((quoteHash != null && !quoteHash.equals(priced.quote().quoteHash())) ||
                     total.compareTo(confirmedTotal) != 0)
                 throw new BusinessException(409, "报价已变化，请重新确认",
                         Map.of(REASON, "QUOTE_CHANGED", "quote", priced.quote()), null);
+            prices = priced.quote().shops().stream().collect(Collectors.toMap(QuoteVO.Shop::shopId, q -> q));
+            if (!prices.keySet().equals(byShop.keySet()))
+                throw new IllegalStateException("报价与结算店铺不一致");
+            discounts = priced.allocations().stream().collect(Collectors.groupingBy(
+                    MarketingPricingService.Allocation::shopId));
         } else if (total.compareTo(confirmedTotal) != 0) {
             throw new BusinessException(409, "价格已变化，请重新确认",
                     Map.of(REASON, "PRICE_CHANGED", "latestTotal", total), null);
         }
 
         List<CheckoutVO.PlacedOrder> orders = new ArrayList<>();
-        for (Map.Entry<Long, List<CheckoutLine>> group : byShop.entrySet()) {
-            var shopPrice = priced == null ? null : priced.quote().shops().stream()
-                    .filter(q -> q.shopId().equals(group.getKey())).findFirst().orElseThrow();
-            var discounts =
-                    priced == null ? List.<MarketingPricingService.Allocation>of() : priced.allocations().stream()
-                            .filter(a -> a.shopId().equals(group.getKey())).toList();
-            orders.add(placeShopOrder(userId, address, group.getKey(), owners.get(group.getKey()), group.getValue(),
-                    requestId, shopPrice, level, discounts));
+        for (var group : byShop.entrySet()) {
+            Long shopId = group.getKey();
+            orders.add(placeShopOrder(userId, address, shopId, group.getValue().getFirst().ownerId(), group.getValue(),
+                    requestId, prices.get(shopId), level, discounts.getOrDefault(shopId, List.of())));
         }
-        stock.refreshProducts(byShop.values().stream().flatMap(List::stream)
-                .map(line -> line.product().getId()).toList());
         addresses.markUsed(userId, address.getId(), LocalDateTime.now(businessClock));
         checkoutRequestMapper.markCompleted(requestId);
         return new CheckoutVO(orders, total, 0);
     }
 
-    /** 为一个店铺创建订单与收货快照、扣库存并记流水，结算购物车项随后删除。 */
+    private Map<Long, List<CheckoutLine>> checkoutLines(List<CartItem> selected,
+                                                        TradingProductService.CheckoutShops locked) {
+        Map<Long, Integer> quantities = new TreeMap<>();
+        selected.forEach(item -> quantities.put(item.getSkuId(), item.getQuantity()));
+        var catalog = products.lockCheckoutProducts(locked, quantities);
+        Map<Long, List<CheckoutLine>> byShop = new LinkedHashMap<>();
+        for (CartItem item : selected.stream().sorted(Comparator.comparing(CartItem::getSkuId)).toList()) {
+            var row = catalog.get(item.getSkuId());
+            String reason = row.unavailableReason();
+            if (reason != null)
+                throw new BusinessException(409, reason,
+                        Map.of(REASON, "库存不足".equals(reason) ? "OUT_OF_STOCK" : "UNAVAILABLE",
+                                "skuId", item.getSkuId()), null);
+            byShop.computeIfAbsent(row.product().getShopId(), ignored -> new ArrayList<>())
+                    .add(new CheckoutLine(item, row.sku(), row.product(), row.ownerId(), String.join(" / ", row.optionNames())));
+        }
+        return byShop;
+    }
+
+    private MarketingPricingService.Price price(Long userId, Address address, String level,
+                                                 Map<Long, List<CheckoutLine>> byShop, List<ShopChoice> choices) {
+        if (level == null)
+            throw new BusinessException(409, "营销结算需要启用会员");
+        var input = byShop.values().stream().flatMap(List::stream).map(CheckoutLine::pricingLine).toList();
+        return pricing.price(userId, level, input, choices == null ? List.of() : choices,
+                CheckoutQuoteServiceImpl.addressHash(contentHash, address), true);
+    }
+
+    /** 在同一事务内落单、扣库存、预占优惠并登记权益。 */
     private CheckoutVO.PlacedOrder placeShopOrder(Long userId, Address address, Long shopId, Long ownerAtOrder,
                                                   List<CheckoutLine> lines, Long requestId, QuoteVO.Shop quote,
                                                   String level,
                                                   List<MarketingPricingService.Allocation> discounts) {
         BigDecimal shopTotal = lines.stream()
-                .map(line -> line.sku().getPrice().multiply(BigDecimal.valueOf(line.item().getQuantity())))
+                .map(CheckoutLine::amount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         Order order = new Order();
         order.setUserId(userId);
@@ -381,52 +393,45 @@ public class CheckoutServiceImpl implements CheckoutService {
         order.setStatus(zeroCash ? OrderStatus.PAID : OrderStatus.UNPAID);
         if (zeroCash)
             order.setPaidAt(LocalDateTime.now(businessClock));
-        if (!zeroCash)
+        else
             order.setPayExpiresAt(LocalDateTime.now(businessClock).plusMinutes(15).withNano(0));
         orderMapper.insert(order);
-        List<RewardLine> rewardLines = new ArrayList<>();
-        Map<Long, Long> itemIds = new HashMap<>();
-        Map<Long, QuoteVO.Item> quoteItems = quote == null ? Map.of() : quote.items().stream().collect(
-                Collectors.toMap(QuoteVO.Item::skuId, i -> i));
-        for (CheckoutLine line : lines) {
-            String spec = String.join(" / ", products.optionNames(line.sku().getId()));
-            OrderItem item = new OrderItem();
-            item.setOrderId(order.getId());
-            item.setSkuId(line.sku().getId());
-            item.setProductName(line.product().getName());
-            item.setSkuSpec(spec);
-            item.setQuantity(line.item().getQuantity());
-            item.setUnitPrice(line.sku().getPrice());
-            item.setOriginalUnitPrice(item.getUnitPrice());
-            item.setPayableAmount(item.getUnitPrice().multiply(BigDecimal.valueOf(item.getQuantity())));
-            if (quote != null) {
-                var snapshot = quoteItems.get(item.getSkuId());
-                item.setUnitPrice(snapshot.unitPrice());
-                item.setPayableAmount(snapshot.payableAmount());
-                item.setDiscountAmount(snapshot.discountAmount());
-            }
-            orderItemMapper.insert(item);
-            itemIds.put(item.getSkuId(), item.getId());
-            Long itemId = item.getId();
-            rewardLines.add(new RewardLine(itemId, item.getPayableAmount(), BigDecimal.ZERO));
-            stock.deductForOrder(line.sku().getId(), itemId, line.item().getQuantity(),
-                    line.sku().getStock() - line.item().getQuantity(),
-                    "CHECKOUT_DEDUCT:" + order.getId() + ":" + line.sku().getId());
-            if (line.item().getId() != null)
-                cartItemMapper.deleteById(line.item().getId());
-        }
+        List<OrderItem> items = createOrderItems(order.getId(), lines, quote);
+        Map<Long, Long> itemIds = items.stream().collect(Collectors.toMap(OrderItem::getSkuId, OrderItem::getId));
+        List<OrderDeduction> deductions = lines.stream().map(line -> line.deduction(itemIds.get(line.sku().getId())))
+                .toList();
+        stock.deductForOrder(order.getId(), deductions);
+        var rewardLines = items.stream().map(item -> new RewardLine(item.getId(), item.getPayableAmount(),
+                BigDecimal.ZERO)).toList();
         if (!discounts.isEmpty())
-            settlement.reserve(order.getId(), shopId, userId, zeroCash ? order.getPaidAt() : order.getPayExpiresAt(),
-                    quote.selectedUserCouponId(), itemIds, discounts, null);
+            settlement.reserveDiscounts(new Reservation(order.getId(), shopId, userId,
+                    zeroCash ? order.getPaidAt() : order.getPayExpiresAt()), quote.selectedUserCouponId(),
+                    itemIds, discounts);
         memberRewards.orderCreated(userId, ownerAtOrder, LocalDateTime.now(businessClock), rewardLines);
         if (zeroCash) {
-            settlement.finish(order.getId(), userId, true);
-            for (var line : lines)
-                stock.recordSale(line.product().getId(), line.item().getQuantity());
+            settlement.confirmPaid(order.getId(), userId);
+            stock.recordSales(items.stream().map(item -> new ProductSale(item.getProductId(), item.getQuantity())).toList());
         }
         checkoutRequestMapper.linkOrder(requestId, order.getId());
         BusinessEventLog.committed("trade", "order_created", "order", order.getId());
         return CheckoutVO.PlacedOrder.from(order);
+    }
+
+    private List<OrderItem> createOrderItems(Long orderId, List<CheckoutLine> lines, QuoteVO.Shop quote) {
+        var prices = quote == null ? Map.<Long, QuoteVO.Item>of() : quote.items().stream()
+                .collect(Collectors.toMap(QuoteVO.Item::skuId, i -> i));
+        List<OrderItem> items = new ArrayList<>(lines.size());
+        for (CheckoutLine line : lines) {
+            var price = quote == null ? null : Objects.requireNonNull(prices.get(line.sku().getId()));
+            items.add(line.snapshot(orderId, price));
+        }
+        if (orderItemMapper.insertSaleItems(items) != items.size())
+            throw new BusinessException(409, "订单明细写入不完整");
+        // 按订单读取真实主键，不能假定自增值连续或与插入顺序一一对应。
+        var stored = orderItemMapper.selectForOrder(orderId);
+        if (stored.size() != lines.size())
+            throw new BusinessException(409, "订单明细不完整");
+        return stored;
     }
 
     private void snapshotAddress(Order order, Long userId, Address address) {
@@ -443,39 +448,30 @@ public class CheckoutServiceImpl implements CheckoutService {
         order.setShippingKeyVersion(1);
     }
 
-    /**
-     * 记录并锁定结算请求，比较请求摘要，禁止相同幂等键用于不同内容。
-     * 负 ID 表示已有完成结果，可原样返回；处理中请求返回冲突。
-     */
-    private Long beginCheckout(Long userId, String key, String content) {
-        byte[] hash = requestHash(content);
-        boolean created = true;
+    private record CheckoutStart(long id, boolean replay) {}
+
+    /** 先读已完成请求，保证清空购物车后仍能重放。新请求在锁店铺后再竞争唯一键。 */
+    private CheckoutVO completedCheckoutIfPresent(Long userId, String key, byte[] hash) {
+        var row = checkoutRequestMapper.selectExisting(userId, key);
+        return row == null ? null : completedCheckout(verifyRequest(row, hash, true).id());
+    }
+
+    private CheckoutStart beginCheckout(Long userId, String key, byte[] hash) {
+        boolean replay = false;
         try {
             checkoutRequestMapper.insertProcessing(userId, key, hash);
         } catch (DuplicateKeyException e) {
-            created = false;
+            replay = true;
         }
-        Map<String, Object> row = checkoutRequestMapper.selectForUpdate(userId, key);
-        if (!HexFormat.of().formatHex(hash).equalsIgnoreCase((String) row.get("request_hash"))) {
-            throw new BusinessException(409, "幂等键已用于其他结算请求");
-        }
-        Long id = ((Number) row.get("id")).longValue();
-        if (created)
-            return id;
-        if (!"COMPLETED".equals(row.get("status")))
-            throw new BusinessException(409, "结算正在处理");
-        return -id;
+        return verifyRequest(checkoutRequestMapper.selectForUpdate(userId, key), hash, replay);
     }
 
-    private CheckoutVO completedCheckoutIfPresent(Long userId, String key, String content) {
-        Map<String, Object> row = checkoutRequestMapper.selectExisting(userId, key);
-        if (row == null)
-            return null;
-        if (!HexFormat.of().formatHex(requestHash(content)).equalsIgnoreCase((String) row.get("request_hash")))
+    private CheckoutStart verifyRequest(CheckoutRequestMapper.Request row, byte[] hash, boolean replay) {
+        if (!HexFormat.of().formatHex(hash).equalsIgnoreCase(row.requestHash()))
             throw new BusinessException(409, "幂等键已用于其他结算请求");
-        if (!"COMPLETED".equals(row.get("status")))
+        if (replay && !"COMPLETED".equals(row.status()))
             throw new BusinessException(409, "结算正在处理");
-        return completedCheckout(((Number) row.get("id")).longValue());
+        return new CheckoutStart(row.id(), replay);
     }
 
     private byte[] requestHash(String content) {
@@ -489,32 +485,49 @@ public class CheckoutServiceImpl implements CheckoutService {
     /** 从已完成的幂等请求关联订单重建响应，重复提交不再扣库存或创建订单。 */
     private CheckoutVO completedCheckout(Long requestId) {
         List<CheckoutVO.PlacedOrder> orders = checkoutRequestMapper.selectOrders(requestId).stream()
-                .map(CheckoutVO.PlacedOrder::from).toList();
+                .map(this::placedOrder).toList();
         BigDecimal total = orders.stream().map(CheckoutVO.PlacedOrder::totalAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         return new CheckoutVO(orders, total, 0);
     }
 
-    private void lockCheckoutShops(List<Long> skuIds) {
-        Set<Long> shopIds = new TreeSet<>();
-        for (Long skuId : skuIds) {
-            Sku sku = products.findSku(skuId);
-            if (sku == null)
-                throw new BusinessException(404, "SKU不存在");
-            Product product = products.findProduct(sku.getProductId());
-            if (product == null)
-                throw new BusinessException(404, "商品不存在");
-            shopIds.add(product.getShopId());
+    private CheckoutVO.PlacedOrder placedOrder(Order order) {
+        String type = order.getBusinessType();
+        if ("GROUP".equals(type) || "FLASH".equals(type) || "BARGAIN".equals(type)) {
+            var participation = settlement.orderParticipation(order.getId());
+            if (participation != null)
+                return CheckoutVO.PlacedOrder.from(order, participation.groupId(), participation.participationId(),
+                        participation.bargainId());
         }
-        for (Long shopId : shopIds)
-            shops.lockById(shopId);
+        return CheckoutVO.PlacedOrder.from(order);
     }
 
-    /**
-     * @param item 当前处理的一项业务明细
-     * @param sku 商品的具体销售规格记录
-     * @param product 关联的商品信息
-     */
-    private record CheckoutLine(CartItem item, Sku sku, Product product) {
+    private record CheckoutLine(CartItem item, Sku sku, Product product, Long ownerId, String spec) {
+        BigDecimal amount() {
+            return sku.getPrice().multiply(BigDecimal.valueOf(item.getQuantity()));
+        }
+
+        OrderItem snapshot(Long orderId, QuoteVO.Item price) {
+            OrderItem row = new OrderItem();
+            row.setOrderId(orderId);
+            row.setSkuId(sku.getId());
+            row.setProductName(product.getName());
+            row.setSkuSpec(spec);
+            row.setQuantity(item.getQuantity());
+            row.setOriginalUnitPrice(sku.getPrice());
+            row.setUnitPrice(price == null ? sku.getPrice() : price.unitPrice());
+            row.setPayableAmount(price == null ? amount() : price.payableAmount());
+            row.setDiscountAmount(price == null ? BigDecimal.ZERO : price.discountAmount());
+            return row;
+        }
+
+        OrderDeduction deduction(Long itemId) {
+            return new OrderDeduction(sku.getId(), itemId, item.getQuantity(), sku.getStock() - item.getQuantity());
+        }
+
+        MarketingPricingService.Line pricingLine() {
+            return new MarketingPricingService.Line(sku.getId(), product.getShopId(), ownerId,
+                    item.getQuantity(), sku.getPrice());
+        }
     }
 }

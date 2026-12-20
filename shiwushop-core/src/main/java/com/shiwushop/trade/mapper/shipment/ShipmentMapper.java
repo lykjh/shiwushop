@@ -5,6 +5,7 @@ import com.shiwushop.trade.entity.shipment.Shipment;
 import com.shiwushop.trade.entity.status.ConfirmSource;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -43,14 +44,20 @@ public interface ShipmentMapper extends BaseMapper<Shipment> {
     int confirm(@Param("shipmentId") Long shipmentId, @Param("source") ConfirmSource source,
                 @Param("now") LocalDateTime now);
 
+    @Update("UPDATE shipments SET simulated_in_transit_at=#{at} WHERE id=#{shipmentId}")
+    int recordSimulatedTransit(@Param("shipmentId") Long shipmentId, @Param("at") LocalDateTime at);
+
+    @Update("UPDATE shipments SET carrier_signed_at=#{at}, auto_confirm_at=#{deadline} WHERE id=#{shipmentId}")
+    int recordCarrierSigning(@Param("shipmentId") Long shipmentId, @Param("at") LocalDateTime at,
+                             @Param("deadline") LocalDateTime deadline);
+
     /** 按截止时间和 ID 分批读取符合自动收货条件的包裹。 */
     List<Long> selectDueIds(@Param("now") LocalDateTime now, @Param("limit") int limit);
 
-    /** 计算最老一笔符合自动收货条件的包裹超期秒数。 */
-    Long oldestDueSeconds(@Param("now") LocalDateTime now);
+    /** 同一时刻的积压数量和最老一笔的超期秒数。没有积压时秒数为 null。 */
+    record DueBacklog(long overdueCount, Long oldestSeconds) {}
 
-    /** 统计当前符合自动收货条件的包裹数。 */
-    long dueCount(@Param("now") LocalDateTime now);
+    DueBacklog dueBacklog(@Param("now") LocalDateTime now);
 
     /** 汇总指定订单渠道已确认成功的退款金额。 */
     BigDecimal refundedAmount(@Param("orderId") Long orderId);

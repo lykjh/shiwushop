@@ -24,12 +24,6 @@ class BackgroundJobScheduling {
         return scheduler("shipment-expiry-");
     }
 
-    /** 为物流发件箱投递提供独立调度器。 */
-    @Bean
-    ThreadPoolTaskScheduler shipmentOutboxScheduler() {
-        return scheduler("shipment-outbox-");
-    }
-
     /** 每种后台任务只运行一条调度线程，并使用可辨识的线程名前缀。 */
     private ThreadPoolTaskScheduler scheduler(String prefix) {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();

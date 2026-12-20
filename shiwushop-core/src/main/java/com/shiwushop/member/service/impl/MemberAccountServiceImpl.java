@@ -61,11 +61,14 @@ public class MemberAccountServiceImpl implements MemberAccountService {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public MemberAccount initializeAndLock(Long userId) {
-        mapper.initialize(userId, settings.rewardStartAt());
+        if (mapper.account(userId) == null)
+            mapper.initialize(userId, settings.rewardStartAt());
         var account = mapper.lockAccount(userId);
         if (account == null)
             throw new BusinessException(404, "会员用户不存在");
-        mapper.initializeHistory(userId);
+        // 快照读漏掉并发补建时，唯一业务键仍保证初始化幂等。
+        if (!mapper.hasInitialHistory(userId))
+            mapper.initializeHistory(account);
         return account;
     }
 

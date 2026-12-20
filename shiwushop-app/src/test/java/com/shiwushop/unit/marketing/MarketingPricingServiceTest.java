@@ -3,11 +3,13 @@ package com.shiwushop.unit.marketing;
 import com.shiwushop.common.BusinessException;
 import com.shiwushop.marketing.ActivityContentHash;
 import com.shiwushop.marketing.dto.ShopChoice;
-import com.shiwushop.marketing.mapper.*;
+import com.shiwushop.marketing.mapper.MarketingPricingMapper;
 import com.shiwushop.marketing.model.*;
 import com.shiwushop.marketing.service.MarketingPricingService;
 import com.shiwushop.marketing.service.impl.MarketingPricingServiceImpl;
-import com.shiwushop.marketing.vo.ActivityPublicVO;
+import com.shiwushop.marketing.mapper.MarketingPricingMapper.Scope;
+import com.shiwushop.marketing.mapper.MarketingPricingMapper.Tier;
+import com.shiwushop.marketing.mapper.MarketingPricingMapper.UsedQuota;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -23,11 +25,9 @@ import static org.mockito.Mockito.*;
 
 class MarketingPricingServiceTest {
     final MarketingPricingMapper mapper = mock(MarketingPricingMapper.class);
-    final MarketingActivityMapper activities = mock(MarketingActivityMapper.class);
-    final MarketingActivityPublicMapper details = mock(MarketingActivityPublicMapper.class);
     final ObjectMapper json = new ObjectMapper();
     final Clock clock = Clock.fixed(Instant.parse("2026-11-04T00:00:00Z"), ZoneOffset.ofHours(8));
-    final MarketingPricingServiceImpl service = new MarketingPricingServiceImpl(mapper, activities, details,
+    final MarketingPricingServiceImpl service = new MarketingPricingServiceImpl(mapper,
             new ActivityContentHash(json), json, clock);
 
     MarketingPricingService.Line line(long sku, int count, String price) {
@@ -61,8 +61,8 @@ class MarketingPricingServiceTest {
                 Arrays.stream(ids).map(id -> new MarketingBudget(id, id, "MERCHANT", 10L,
                                 new BigDecimal("1000"), BigDecimal.ZERO, BigDecimal.ZERO, 5000, LocalDateTime.now(clock), 0L))
                         .toList());
-        for (long id : ids)
-            when(mapper.scopeIds(id, false)).thenReturn(List.of(1L, 2L));
+        when(mapper.scopes(anyList(), anyList(), eq(false))).thenReturn(Arrays.stream(ids)
+                .flatMap(id -> List.of(new Scope(id, 1L), new Scope(id, 2L)).stream()).toList());
     }
 
     @Test
@@ -76,9 +76,9 @@ class MarketingPricingServiceTest {
         reduction.setStartAt(LocalDateTime.of(2020, 1, 1, 0, 0));
         reduction.setEndAt(LocalDateTime.of(2035, 1, 1, 0, 0));
         reduction.setEligibleLevelCodes("[\"GOLD\"]");
-        when(activities.find(3L)).thenReturn(reduction);
-        when(details.tiers(3L)).thenReturn(
-                List.of(new ActivityPublicVO.Tier(30L, new BigDecimal("180"), new BigDecimal("10"), null, null)));
+        when(mapper.reductions(List.of(3L), false)).thenReturn(List.of(reduction));
+        when(mapper.tiers(List.of(3L))).thenReturn(
+                List.of(new Tier(3L, 30L, new BigDecimal("180"), new BigDecimal("10"))));
         when(mapper.available(eq(1L), any(), eq(false), isNull())).thenReturn(
                 List.of(coupon(40, 4, "5", "170", LocalDateTime.now(clock).plusDays(1))));
         resources(1L, 2L, 3L, 4L);
@@ -87,6 +87,8 @@ class MarketingPricingServiceTest {
         assertEquals(0, new BigDecimal("165").compareTo(result.quote().totalAmount()));
         assertEquals(List.of("LIMITED", "FULL_REDUCTION", "COUPON"),
                 result.allocations().stream().map(MarketingPricingService.Allocation::kind).toList());
+        assertEquals("730532a3146dbef1780dc0ec181ac4588a4e37d7a8a307e924d4a3f7b2aa940c",
+                result.quote().quoteHash());
         assertEquals(16500, result.quote().rewardPreview().pointUnits());
         assertEquals(0, new BigDecimal("35").compareTo(result.quote().discountAmount()));
     }
@@ -123,8 +125,8 @@ class MarketingPricingServiceTest {
                 List.of(coupon(40, 4, "4.00", "4.00", expiry),
                         coupon(50, 5, "6.00", "6.00", expiry.plusDays(1))));
         resources(4L, 5L);
-        when(mapper.scopeIds(4L, false)).thenReturn(List.of(1L));
-        when(mapper.scopeIds(5L, false)).thenReturn(List.of(2L));
+        when(mapper.scopes(anyList(), anyList(), eq(false))).thenReturn(
+                List.of(new Scope(4L, 1L), new Scope(5L, 2L)));
         var lines = List.of(line(1, 1, "5.00"), line(2, 1, "10.00"));
 
         var auto = service.price(1L, "GOLD", lines,
@@ -189,9 +191,9 @@ class MarketingPricingServiceTest {
         reduction.setStartAt(LocalDateTime.now(clock).minusDays(1));
         reduction.setEndAt(LocalDateTime.now(clock).plusDays(1));
         reduction.setEligibleLevelCodes("[\"GOLD\"]");
-        when(activities.find(3L)).thenReturn(reduction);
-        when(details.tiers(3L)).thenReturn(
-                List.of(new ActivityPublicVO.Tier(30L, new BigDecimal("12.00"), new BigDecimal("5.00"), null, null)));
+        when(mapper.reductions(List.of(3L), false)).thenReturn(List.of(reduction));
+        when(mapper.tiers(List.of(3L))).thenReturn(
+                List.of(new Tier(3L, 30L, new BigDecimal("12.00"), new BigDecimal("5.00"))));
         var expiry = LocalDateTime.now(clock).plusDays(1);
         when(mapper.available(eq(1L), any(), eq(false), isNull())).thenReturn(
                 List.of(coupon(40, 4, "10.00", "10.00", expiry),
@@ -252,6 +254,8 @@ class MarketingPricingServiceTest {
         resources(4L);
         var result = service.price(1L, "GOLD", List.of(line(2, 1, "1"), line(1, 1, "1")),
                 List.of(new ShopChoice(10L, "SELECT", 41L, null, null)), "address", false);
+        assertEquals("5f5df393ffda77c917cb77f0ccc3969bcd39509b02abb83e43c96888334de0f3",
+                result.quote().quoteHash());
         assertEquals(List.of(1L, 2L),
                 result.allocations().stream().map(MarketingPricingService.Allocation::skuId).toList());
         assertEquals(List.of(new BigDecimal("0.01"), new BigDecimal("0.00")),
@@ -265,7 +269,7 @@ class MarketingPricingServiceTest {
         when(mapper.available(eq(1L), any(), eq(false), isNull())).thenReturn(
                 List.of(coupon(40, 4, "10", "199", LocalDateTime.now(clock).plusDays(1))));
         resources(4L);
-        when(mapper.scopeIds(4L, false)).thenReturn(List.of(1L));
+        when(mapper.scopes(anyList(), anyList(), eq(false))).thenReturn(List.of(new Scope(4L, 1L)));
         var error = assertThrows(BusinessException.class,
                 () -> service.price(1L, "GOLD", List.of(line(1, 1, "150"), line(2, 1, "100")),
                         List.of(new ShopChoice(10L, "SELECT", 40L, null, null)), "address", false));
@@ -273,6 +277,15 @@ class MarketingPricingServiceTest {
         var own = new MarketingPricingService.Line(1L, 10L, 1L, 1, new BigDecimal("150"));
         var quote = service.price(1L, "GOLD", List.of(own), List.of(), "address", false).quote();
         assertEquals(0, quote.rewardPreview().pointUnits());
+        assertEquals("SELF_SHOP_OWNER", quote.rewardPreview().exclusionReason());
+    }
+
+    @Test
+    void mixedShopQuoteRewardsOnlyPurchasesFromOtherOwners() {
+        var own = new MarketingPricingService.Line(1L, 10L, 1L, 1, new BigDecimal("150"));
+        var other = new MarketingPricingService.Line(2L, 20L, 3L, 2, new BigDecimal("12.34"));
+        var quote = service.price(1L, "GOLD", List.of(other, own), List.of(), "address", false).quote();
+        assertEquals(2468, quote.rewardPreview().pointUnits());
         assertEquals("SELF_SHOP_OWNER", quote.rewardPreview().exclusionReason());
     }
 
@@ -287,7 +300,7 @@ class MarketingPricingServiceTest {
         var error = assertThrows(BusinessException.class, () -> service.price(1L, "GOLD",
                 List.of(line(1, 1, "100"), line(2, 1, "100")), List.of(), "address", false));
         assertEquals(Map.of("reason", "PURCHASE_LIMIT_REACHED"), error.getData());
-        verify(mapper).usedQuota("ACT-2", 1L, false);
+        verify(mapper).usedQuotas(List.of("ACT-2"), 1L, false);
     }
 
     @Test
@@ -296,7 +309,7 @@ class MarketingPricingServiceTest {
         limited.setPerUserLimit(2);
         when(mapper.prices(anyList(), eq("GOLD"), any(), eq(false))).thenReturn(List.of(limited));
         resources(2L);
-        when(mapper.usedQuota("ACT-2", 1L, false)).thenReturn(2);
+        when(mapper.usedQuotas(List.of("ACT-2"), 1L, false)).thenReturn(List.of(new UsedQuota("ACT-2", 2)));
         assertEquals(409, assertThrows(BusinessException.class,
                 () -> service.price(1L, "GOLD", List.of(line(1, 1, "100")), List.of(), "address", false)).getCode());
     }

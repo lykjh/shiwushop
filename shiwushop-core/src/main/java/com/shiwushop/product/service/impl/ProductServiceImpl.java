@@ -5,12 +5,10 @@ import com.shiwushop.product.entity.product.Product;
 import com.shiwushop.product.entity.product.ProductImage;
 import com.shiwushop.product.entity.product.ProductOption;
 import com.shiwushop.product.entity.product.ProductOptionValue;
-import com.shiwushop.product.entity.product.ProductListingSubmission;
 import com.shiwushop.product.entity.product.ProductDisplayAttribute;
 import com.shiwushop.product.entity.product.Sku;
 import com.shiwushop.merchant.entity.shop.Shop;
 import com.shiwushop.product.mapper.brand.BrandMapper;
-import com.shiwushop.common.outbox.OutboxEventMapper;
 import com.shiwushop.product.mapper.product.ProductImageMapper;
 import com.shiwushop.product.mapper.product.InventoryMovementMapper;
 import com.shiwushop.product.mapper.product.ProductMapper;
@@ -37,6 +35,7 @@ import com.shiwushop.product.vo.product.ProductOptionVO;
 import com.shiwushop.product.vo.product.ProductOptionValueVO;
 import com.shiwushop.product.vo.product.ProductStatusVO;
 import com.shiwushop.product.vo.product.ProductListingVO;
+import com.shiwushop.product.vo.product.PendingProductListingPage;
 import com.shiwushop.product.vo.product.DisplayAttributeVO;
 import com.shiwushop.product.vo.sku.MerchantSkuVO;
 import com.shiwushop.product.vo.sku.SkuStatusVO;
@@ -60,14 +59,12 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
-import java.time.LocalDateTime;
 
 import java.util.*;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 
 /** 商家商品变更与管理查询；公开读取由 PublicProductServiceImpl 负责。 */
 @Service
@@ -85,6 +82,7 @@ public class ProductServiceImpl implements ProductService {
     private final ShopService shopService;
     /** 保存商品上架申请及其审核修订版本。 */
     private final ProductListingSubmissionMapper listingSubmissions;
+    private final ProductListingReview listingReview;
     /** 保存商品详情页展示的参数名称、取值和顺序。 */
     private final ProductDisplayAttributeMapper displayAttributes;
     /** 校验媒体的所有者、用途和可引用状态。 */
@@ -101,8 +99,6 @@ public class ProductServiceImpl implements ProductService {
     private final ProductOptionValueMapper valueMapper;
     /** 保存 SKU 与商品规格选项值之间的关联。 */
     private final SkuOptionValueMapper skuOptionValueMapper;
-    /** 保存物流与搜索的待投递事件、认领租约和处理进度。 */
-    private final OutboxEventMapper outboxEventMapper;
     /** 读取商品规格及其关联选项值。 */
     private final ProductOptionReader optionReader;
     /** 修改 SKU 价格时逐项检查生效的价格约束。 */
@@ -110,44 +106,43 @@ public class ProductServiceImpl implements ProductService {
     /** 供商品归档流程核对尚未完成的营销承诺。 */
     private final ProductArchiveConstraint marketingActivities;
 
-    /** 将商品变化写入事务发件箱；事件写入失败时回滚商品变更，避免搜索索引漏更新。 */
-    private void queueSearchRefresh(Long productId) {
-        if (outboxEventMapper.insertSearchProductRefresh(productId) != 1) {
-            throw new IllegalStateException("商品搜索事件写入失败");
-        }
-    }
-
     /**
      * 确认商品所在店铺属于当前商家。写操作先锁店铺再锁商品，
      * 锁后复查店铺关联，防止归属变更与商家写入并发交错。
      */
-    private OwnedProduct requireOwnedProduct(Long userId, Long productId, boolean lock) {
-        Product product = productMapper.selectById(productId);
-        if (product == null) {
+    private OwnedProduct lockProduct(Long userId, Long productId, String role) {
+        Product initial = requireProduct(productId);
+        Shop shop = merchantShopAccess.requireRoleForUpdate(userId, initial.getShopId(), role, "商品不存在");
+        Product product = productMapper.selectForUpdate(productId);
+        if (product == null || !shop.getId().equals(product.getShopId()))
             throw new BusinessException(404, "商品不存在");
-        }
-        Shop shop = lock
-                ? merchantShopAccess.requireRoleForUpdate(userId, product.getShopId(), "CATALOG", "商品不存在")
-                : merchantShopAccess.requireRole(userId, product.getShopId(), "CATALOG", "商品不存在");
-        if (lock) {
-            product = productMapper.selectForUpdate(productId);
-            if (product == null || !shop.getId().equals(product.getShopId())) {
-                throw new BusinessException(404, "商品不存在");
-            }
-        }
         return new OwnedProduct(product, shop);
     }
 
-    /** 同时保存通过归属校验的商品和店铺，供上架等操作复用。
-     * @param product 关联的商品信息
-     * @param shop 关联的店铺信息
-     */
+    private Product requireProduct(Long productId) {
+        Product product = productMapper.selectById(productId);
+        if (product == null)
+            throw new BusinessException(404, "商品不存在");
+        return product;
+    }
+
+    private void requireEditable(Product product) {
+        if (product.getStatus() == ProductStatus.ON_SALE || product.getStatus() == ProductStatus.PENDING_REVIEW
+                || product.getStatus() == ProductStatus.ARCHIVED)
+            throw new BusinessException(409, "商品须先下架且不能处于待审或归档状态");
+    }
+
+    private void reviseDraft(Long productId) {
+        productMapper.update(null, new LambdaUpdateWrapper<Product>().eq(Product::getId, productId)
+                .set(Product::getStatus, ProductStatus.DRAFT).setSql("revision = revision + 1"));
+    }
+
     private record OwnedProduct(Product product, Shop shop) {
     }
 
     /**
      * 在商家所属店铺创建草稿。校验分类、品牌和图片归属后保存商品、品牌关联与图片顺序，
-     * 最后写搜索刷新事件；草稿尚不对公开列表展示。
+     * 草稿不对公开列表展示。
      */
     @Override
     @Transactional
@@ -174,7 +169,7 @@ public class ProductServiceImpl implements ProductService {
         }
 
         insertProductImages(product.getId(), imageIds, dto.getCoverMediaId());
-        queueSearchRefresh(product.getId());
+
         BusinessEventLog.committed("product", "product_draft_created", "product", product.getId());
         return new MerchantProductVO(
                 product.getId(),
@@ -187,17 +182,14 @@ public class ProductServiceImpl implements ProductService {
     }
 
     /**
-     * 锁住商家商品后修改资料。图片列表未提交时保留原图；提交新列表时检查封面包含关系，
-     * 在售商品不得移除所有图片或封面，更新后通知搜索索引。
+     * 锁住商家商品后修改未上架商品。图片列表未提交时保留原图，提交时检查封面包含关系。
      */
     @Override
     @Transactional
     public MerchantProductVO updateMerchantProduct(Long userId, Long productId, MerchantProductUpdateDTO dto) {
 
-        Product product = requireOwnedProduct(userId, productId, true).product();
-        if (product.getStatus() == ProductStatus.ON_SALE || product.getStatus() == ProductStatus.PENDING_REVIEW
-                || product.getStatus() == ProductStatus.ARCHIVED)
-            throw new BusinessException(409, "商品须先下架且不能处于待审或归档状态");
+        Product product = lockProduct(userId, productId, "CATALOG").product();
+        requireEditable(product);
 
         validateCategoryAndBrand(dto.getCategoryId(), dto.getBrandId());
 
@@ -210,9 +202,6 @@ public class ProductServiceImpl implements ProductService {
                 : dto.getImageMediaIds();
         Long coverId = resolveCoverId(dto, oldImages);
         validateImages(imageIds, coverId);
-        if (product.getStatus() == ProductStatus.ON_SALE && (imageIds.isEmpty() || coverId == null)) {
-            throw new BusinessException(409, "在售商品不能缺少封面和详情图片");
-        }
         if (dto.getImageMediaIds() != null) {
             validateOwnedMedia(imageIds, userId);
         }
@@ -230,7 +219,7 @@ public class ProductServiceImpl implements ProductService {
         }
 
         updateProductImages(productId, dto, imageIds, coverId);
-        queueSearchRefresh(productId);
+
         BusinessEventLog.committed("product", "product_updated", "product", productId);
 
         Product updated = productMapper.selectById(productId);
@@ -331,14 +320,11 @@ public class ProductServiceImpl implements ProductService {
     @Transactional
     public List<ProductOptionVO> replaceOptions(Long userId, Long productId, ProductOptionsUpdateDTO dto) {
 
-        Product product = requireOwnedProduct(userId, productId, true).product();
-        if (product.getStatus() == ProductStatus.ON_SALE || product.getStatus() == ProductStatus.PENDING_REVIEW
-                || product.getStatus() == ProductStatus.ARCHIVED)
-            throw new BusinessException(409, "商品须先下架且不能处于待审或归档状态");
+        Product product = lockProduct(userId, productId, "CATALOG").product();
+        requireEditable(product);
 
         // 已有 SKU 时替换规格会使既有 SKU 签名和历史订单含义发生变化。
-        if (product.getStatus() == ProductStatus.ON_SALE
-                || skuMapper.selectCount(new LambdaQueryWrapper<Sku>()
+        if (skuMapper.selectCount(new LambdaQueryWrapper<Sku>()
                 .eq(Sku::getProductId, productId)) > 0) {
             throw new BusinessException(409, "商品已有SKU，不能替换规格项");
         }
@@ -347,8 +333,7 @@ public class ProductServiceImpl implements ProductService {
 
         try {
             deleteProductOptions(productId);
-            productMapper.update(null, new LambdaUpdateWrapper<Product>().eq(Product::getId, productId)
-                    .set(Product::getStatus, ProductStatus.DRAFT).setSql("revision = revision + 1"));
+            reviseDraft(productId);
             BusinessEventLog.committed("product", "product_options_replaced", "product", productId);
             return insertProductOptions(productId, dto.getOptions());
         } catch (DataIntegrityViolationException e) {
@@ -411,99 +396,80 @@ public class ProductServiceImpl implements ProductService {
 
     /**
      * 锁住店铺、商品和 SKU 后修改价格与库存；库存变化同步写入调整流水。
-     * SQL 更新前确认 SKU 属于目标商品，成功后投递搜索刷新事件。
+     * SQL 更新前确认 SKU 属于目标商品。
      */
     @Override
     @Transactional
     public MerchantSkuVO updateMerchantSku(Long userId, Long productId, Long skuId, MerchantSkuUpdateDTO dto) {
-
-        OwnedProduct owned = requireOwnedProduct(userId, productId, true);
-        if (owned.product().getStatus() == ProductStatus.PENDING_REVIEW
-                || owned.product().getStatus() == ProductStatus.ARCHIVED)
-            throw new BusinessException(409, "商品待审或已归档");
-
-        Sku sku = skuMapper.selectForUpdate(skuId);
-        if (sku == null || !productId.equals(sku.getProductId())) {
-            throw new BusinessException(404, "SKU不存在");
-        }
+        OwnedProduct owned = lockProduct(userId, productId, "CATALOG");
+        Sku sku = lockAdjustableSku(owned.product(), skuId);
         if (!dto.getStock().equals(sku.getStock()))
             merchantShopAccess.requireRoleForUpdate(userId, owned.shop().getId(), "INVENTORY", "商品不存在");
 
-        if (sku.getPrice().compareTo(dto.getPrice()) != 0) {
-            if (owned.product().getStatus() == ProductStatus.ON_SALE)
-                throw new BusinessException(409, "在售商品改价须先下架并重新审核");
-            for (var constraint : priceConstraints)
-                constraint.check(skuId, dto.getPrice());
-        }
-
-        skuMapper.update(null, new LambdaUpdateWrapper<Sku>()
-                .eq(Sku::getId, skuId)
-                .set(Sku::getPrice, dto.getPrice())
-                .set(Sku::getStock, dto.getStock()));
-        int stockDelta = dto.getStock() - sku.getStock();
-        if (stockDelta != 0 && inventoryMovementMapper.insertMerchantAdjust(skuId, stockDelta,
-                dto.getStock(), "MERCHANT_ADJUST:" + UUID.randomUUID()) != 1) {
-            throw new IllegalStateException("商家库存调整流水写入失败");
-        }
-        if (sku.getPrice().compareTo(dto.getPrice()) != 0)
-            productMapper.update(null, new LambdaUpdateWrapper<Product>().eq(Product::getId, productId)
-                    .set(Product::getStatus, ProductStatus.DRAFT).setSql("revision = revision + 1"));
-        queueSearchRefresh(productId);
+        boolean priceChanged = sku.getPrice().compareTo(dto.getPrice()) != 0;
+        if (priceChanged && owned.product().getStatus() == ProductStatus.ON_SALE)
+            throw new BusinessException(409, "在售商品改价须先下架并重新审核");
+        if (priceChanged)
+            priceConstraints.forEach(constraint -> constraint.check(skuId, dto.getPrice()));
+        writeSku(sku, dto.getStock(), priceChanged ? dto.getPrice() : null);
+        if (priceChanged)
+            reviseDraft(productId);
         BusinessEventLog.committed("product", "sku_updated", "sku", skuId);
-
-        return new MerchantSkuVO(
-                skuId,
-                productId,
-                skuOptionValueMapper.selectValueIds(skuId),
-                dto.getPrice(),
-                dto.getStock());
+        return new MerchantSkuVO(skuId, productId, skuOptionValueMapper.selectValueIds(skuId),
+                dto.getPrice(), dto.getStock());
     }
 
-    /** 库存岗位沿店铺→商品→SKU锁序调整普通库存，并同步记录余额和搜索事件。 */
     @Override
     @Transactional
     public MerchantSkuVO updateSkuStock(Long userId, Long productId, Long skuId, int stock) {
-        Product initial = productMapper.selectById(productId);
-        if (initial == null)
-            throw new BusinessException(404, "商品不存在");
-        Shop shop = merchantShopAccess.requireRoleForUpdate(userId, initial.getShopId(),
-                "INVENTORY", "商品不存在");
-        Product product = productMapper.selectForUpdate(productId);
-        if (product == null || !shop.getId().equals(product.getShopId()))
-            throw new BusinessException(404, "商品不存在");
-        if (product.getStatus() == ProductStatus.PENDING_REVIEW || product.getStatus() == ProductStatus.ARCHIVED)
-            throw new BusinessException(409, "商品待审或已归档");
-        Sku sku = skuMapper.selectForUpdate(skuId);
-        if (sku == null || !productId.equals(sku.getProductId()))
-            throw new BusinessException(404, "SKU不存在");
-        int delta = stock - sku.getStock();
-        if (delta != 0) {
-            if (skuMapper.update(null, new LambdaUpdateWrapper<Sku>()
-                    .eq(Sku::getId, skuId).set(Sku::getStock, stock)) != 1)
-                throw new BusinessException(409, "库存调整失败");
-            if (inventoryMovementMapper.insertMerchantAdjust(skuId, delta, stock,
-                    "MERCHANT_ADJUST:" + UUID.randomUUID()) != 1)
-                throw new IllegalStateException("商家库存调整流水写入失败");
-            queueSearchRefresh(productId);
+        Product product = lockProduct(userId, productId, "INVENTORY").product();
+        Sku sku = lockAdjustableSku(product, skuId);
+        if (writeSku(sku, stock, null))
             BusinessEventLog.committed("product", "sku_stock_adjusted", "sku", skuId);
-        }
         return new MerchantSkuVO(skuId, productId, skuOptionValueMapper.selectValueIds(skuId),
                 sku.getPrice(), stock);
     }
 
+    private Sku lockAdjustableSku(Product product, Long skuId) {
+        if (product.getStatus() == ProductStatus.PENDING_REVIEW || product.getStatus() == ProductStatus.ARCHIVED)
+            throw new BusinessException(409, "商品待审或已归档");
+        return lockSku(product.getId(), skuId);
+    }
+
+    private Sku lockSku(Long productId, Long skuId) {
+        Sku sku = skuMapper.selectForUpdate(skuId);
+        if (sku == null || !productId.equals(sku.getProductId()))
+            throw new BusinessException(404, "SKU不存在");
+        return sku;
+    }
+
+    /** 只写变化的列，库存流水与已锁定的 SKU 在同一事务内提交。 */
+    private boolean writeSku(Sku sku, int stock, BigDecimal newPrice) {
+        int delta = stock - sku.getStock();
+        if (delta == 0 && newPrice == null)
+            return false;
+        int written = skuMapper.update(null, new LambdaUpdateWrapper<Sku>()
+                .eq(Sku::getId, sku.getId())
+                .set(newPrice != null, Sku::getPrice, newPrice)
+                .set(delta != 0, Sku::getStock, stock));
+        if (written != 1)
+            throw new BusinessException(409, "库存调整失败");
+        if (delta != 0 && inventoryMovementMapper.insertMerchantAdjust(sku.getId(), delta, stock,
+                "MERCHANT_ADJUST:" + UUID.randomUUID()) != 1)
+            throw new IllegalStateException("商家库存调整流水写入失败");
+        return true;
+    }
+
     /**
      * 验证每个规格项恰好选择一个值；按规格顺序计算组合摘要，依靠唯一约束拒绝重复 SKU。
-     * SKU、规格关联和搜索刷新事件在一个事务中提交。
+     * SKU 和规格关联在同一事务中提交。
      */
     @Override
     @Transactional
     public MerchantSkuVO createMerchantSku(Long userId, Long productId, MerchantSkuCreateDTO dto) {
 
-        OwnedProduct owned = requireOwnedProduct(userId, productId, true);
-        if (owned.product().getStatus() == ProductStatus.ON_SALE
-                || owned.product().getStatus() == ProductStatus.PENDING_REVIEW
-                || owned.product().getStatus() == ProductStatus.ARCHIVED)
-            throw new BusinessException(409, "商品须先下架且不能处于待审或归档状态");
+        OwnedProduct owned = lockProduct(userId, productId, "CATALOG");
+        requireEditable(owned.product());
         if (dto.getStock() > 0)
             merchantShopAccess.requireRoleForUpdate(userId, owned.shop().getId(), "INVENTORY", "商品不存在");
 
@@ -532,9 +498,8 @@ public class ProductServiceImpl implements ProductService {
         for (Long valueId : orderedIds) {
             skuOptionValueMapper.insertLink(sku.getId(), valueId);
         }
-        productMapper.update(null, new LambdaUpdateWrapper<Product>().eq(Product::getId, productId)
-                .set(Product::getStatus, ProductStatus.DRAFT).setSql("revision = revision + 1"));
-        queueSearchRefresh(productId);
+        reviseDraft(productId);
+
         BusinessEventLog.committed("product", "sku_created", "sku", sku.getId());
         return new MerchantSkuVO(
                 sku.getId(), productId, orderedIds, dto.getPrice(), dto.getStock());
@@ -544,16 +509,14 @@ public class ProductServiceImpl implements ProductService {
     @Override
     @Transactional
     public SkuStatusVO updateSkuStatus(Long userId, Long productId, Long skuId, String status) {
-        OwnedProduct owned = requireOwnedProduct(userId, productId, true);
-        Sku sku = skuMapper.selectForUpdate(skuId);
-        if (sku == null || !productId.equals(sku.getProductId()))
-            throw new BusinessException(404, "SKU不存在");
+        Product product = lockProduct(userId, productId, "CATALOG").product();
+        Sku sku = lockSku(productId, skuId);
         if (status.equals(sku.getStatus()))
             return new SkuStatusVO(skuId, status);
-        if ("ACTIVE".equals(status) && owned.product().getStatus() != ProductStatus.ON_SALE)
+        if ("ACTIVE".equals(status) && product.getStatus() != ProductStatus.ON_SALE)
             throw new BusinessException(409, "商品未通过当前版本审核");
         skuMapper.update(null, new LambdaUpdateWrapper<Sku>().eq(Sku::getId, skuId).set(Sku::getStatus, status));
-        queueSearchRefresh(productId);
+
         BusinessEventLog.committed("product", "sku_status_changed", "sku", skuId);
         return new SkuStatusVO(skuId, status);
     }
@@ -611,10 +574,7 @@ public class ProductServiceImpl implements ProductService {
     @Transactional
     public ProductStatusVO updateMerchantProductStatus(Long userId, Long productId, ProductStatusUpdateDTO dto) {
 
-        OwnedProduct owned = requireOwnedProduct(userId, productId, true);
-        Product product = owned.product();
-        Shop shop = owned.shop();
-
+        Product product = lockProduct(userId, productId, "CATALOG").product();
         ProductStatus status = ProductStatus.valueOf(dto.getStatus());
         if (status != ProductStatus.OFF_SALE || (product.getStatus() != ProductStatus.ON_SALE
                 && product.getStatus() != ProductStatus.OFF_SALE))
@@ -625,7 +585,7 @@ public class ProductServiceImpl implements ProductService {
         productMapper.update(null, new LambdaUpdateWrapper<Product>()
                 .eq(Product::getId, productId)
                 .set(Product::getStatus, status).setSql("revision = revision + 1"));
-        queueSearchRefresh(productId);
+
         BusinessEventLog.committed("product", "product_status_changed", "product", productId);
 
         return new ProductStatusVO(productId, status.name(), product.getRevision() + 1, null);
@@ -635,7 +595,7 @@ public class ProductServiceImpl implements ProductService {
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ProductStatusVO archive(Long userId, Long productId, Long revision) {
-        OwnedProduct owned = requireOwnedProduct(userId, productId, true);
+        OwnedProduct owned = lockProduct(userId, productId, "CATALOG");
         Product product = owned.product();
         if (product.getStatus() == ProductStatus.ARCHIVED)
             return new ProductStatusVO(productId, ProductStatus.ARCHIVED.name(), product.getRevision(), null);
@@ -649,7 +609,7 @@ public class ProductServiceImpl implements ProductService {
             throw new BusinessException(409, "商品仍有待付款订单或活动承诺");
         productMapper.update(null, new LambdaUpdateWrapper<Product>().eq(Product::getId, productId)
                 .set(Product::getStatus, ProductStatus.ARCHIVED).setSql("revision = revision + 1"));
-        queueSearchRefresh(productId);
+
         BusinessEventLog.committed("product", "product_archived", "product", productId);
         return new ProductStatusVO(productId, ProductStatus.ARCHIVED.name(), product.getRevision() + 1, null);
     }
@@ -657,12 +617,11 @@ public class ProductServiceImpl implements ProductService {
     @Override
     @Transactional
     public ProductStatusVO restore(Long userId, Long productId) {
-        Product product = requireOwnedProduct(userId, productId, true).product();
+        Product product = lockProduct(userId, productId, "CATALOG").product();
         if (product.getStatus() != ProductStatus.ARCHIVED)
             throw new BusinessException(409, "当前商品不可恢复");
-        productMapper.update(null, new LambdaUpdateWrapper<Product>().eq(Product::getId, productId)
-                .set(Product::getStatus, ProductStatus.DRAFT).setSql("revision = revision + 1"));
-        queueSearchRefresh(productId);
+        reviseDraft(productId);
+
         BusinessEventLog.committed("product", "product_restored", "product", productId);
         return new ProductStatusVO(productId, ProductStatus.DRAFT.name(), product.getRevision() + 1, null);
     }
@@ -671,72 +630,25 @@ public class ProductServiceImpl implements ProductService {
     @Override
     @Transactional
     public ProductListingVO submitListing(Long userId, Long productId, Long revision) {
-        OwnedProduct owned = requireOwnedProduct(userId, productId, true);
+        OwnedProduct owned = lockProduct(userId, productId, "CATALOG");
         Product product = owned.product();
         if (!revision.equals(product.getRevision()))
             throw new BusinessException(409, "商品修订号已变化");
-        if (product.getStatus() == ProductStatus.PENDING_REVIEW)
-            return new ProductListingVO(productId, revision, product.getStatus().name(), null);
-        if (product.getStatus() != ProductStatus.DRAFT && product.getStatus() != ProductStatus.OFF_SALE)
-            throw new BusinessException(409, "当前商品不可提交审核");
-        validateReadyForSale(product, owned.shop());
-        ProductListingSubmission submission = new ProductListingSubmission();
-        submission.setProductId(productId);
-        submission.setRevision(revision);
-        submission.setStatus("PENDING");
-        submission.setSubmittedByUserId(userId);
-        submission.setSubmittedAt(LocalDateTime.now());
-        try {
-            listingSubmissions.insert(submission);
-        } catch (DuplicateKeyException e) {
-            throw new BusinessException(409, "当前修订号已提交审核", e);
-        }
-        productMapper.update(null, new LambdaUpdateWrapper<Product>().eq(Product::getId, productId)
-                .set(Product::getStatus, ProductStatus.PENDING_REVIEW));
-        queueSearchRefresh(productId);
-        BusinessEventLog.committed("product", "listing_submitted", "product", productId);
-        return new ProductListingVO(productId, revision, ProductStatus.PENDING_REVIEW.name(), null);
+        return listingReview.submit(userId, product, owned.shop());
     }
 
     /** 审批先锁店铺再锁商品和提交行，只能决定该精确修订号。 */
     @Override
     @Transactional
     public ProductListingVO decideListing(Long reviewerId, Long productId, ProductListingDecisionDTO decision) {
-        Product current = productMapper.selectById(productId);
-        if (current == null)
-            throw new BusinessException(404, "商品不存在");
+        Product current = requireProduct(productId);
         Shop shop = shopService.lockById(current.getShopId());
         Product product = productMapper.selectForUpdate(productId);
         if (product == null || !product.getShopId().equals(shop.getId()))
             throw new BusinessException(404, "商品不存在");
         if (!decision.revision().equals(product.getRevision()))
             throw new BusinessException(409, "商品修订号已变化");
-        ProductListingSubmission submission = listingSubmissions.selectForUpdate(productId, decision.revision());
-        if (submission == null)
-            throw new BusinessException(409, "商品尚未提交审核");
-        String result = decision.approved() ? "APPROVED" : "REJECTED";
-        if (!"PENDING".equals(submission.getStatus())) {
-            if (result.equals(submission.getStatus()))
-                return new ProductListingVO(productId, decision.revision(), product.getStatus().name(), submission.getReason());
-            throw new BusinessException(409, "商品已审核");
-        }
-        if (product.getStatus() != ProductStatus.PENDING_REVIEW)
-            throw new BusinessException(409, "商品状态已变化");
-        if (!decision.approved() && (decision.reason() == null || decision.reason().isBlank()))
-            throw new BusinessException(400, "驳回原因不能为空");
-        if (decision.approved())
-            validateReadyForSale(product, shop);
-        ProductStatus next = decision.approved() ? ProductStatus.ON_SALE : ProductStatus.REJECTED;
-        productMapper.update(null, new LambdaUpdateWrapper<Product>().eq(Product::getId, productId)
-                .set(Product::getStatus, next));
-        submission.setStatus(result);
-        submission.setReviewedByUserId(reviewerId);
-        submission.setReviewedAt(LocalDateTime.now());
-        submission.setReason(decision.reason());
-        listingSubmissions.updateById(submission);
-        queueSearchRefresh(productId);
-        BusinessEventLog.committed("product", "listing_" + result.toLowerCase(), "product", productId);
-        return new ProductListingVO(productId, decision.revision(), next.name(), decision.reason());
+        return listingReview.decide(reviewerId, product, shop, decision);
     }
 
     /** 展示参数整组替换，仅改变待审资料版本，不触及销售规格、价格或库存。 */
@@ -744,10 +656,8 @@ public class ProductServiceImpl implements ProductService {
     @Transactional
     public List<DisplayAttributeVO> replaceDisplayAttributes(Long userId, Long productId,
                                                               ProductDisplayAttributesDTO request) {
-        Product product = requireOwnedProduct(userId, productId, true).product();
-        if (product.getStatus() == ProductStatus.ON_SALE || product.getStatus() == ProductStatus.PENDING_REVIEW
-                || product.getStatus() == ProductStatus.ARCHIVED)
-            throw new BusinessException(409, "商品须先下架且不能处于待审或归档状态");
+        Product product = lockProduct(userId, productId, "CATALOG").product();
+        requireEditable(product);
         Set<String> keys = new HashSet<>();
         for (ProductDisplayAttributesDTO.Item item : request.items()) {
             if (!keys.add(item.key()))
@@ -762,47 +672,12 @@ public class ProductServiceImpl implements ProductService {
             attribute.setPosition(item.position());
             displayAttributes.insert(attribute);
         }
-        productMapper.update(null, new LambdaUpdateWrapper<Product>().eq(Product::getId, productId)
-                .set(Product::getStatus, ProductStatus.DRAFT).setSql("revision = revision + 1"));
-        queueSearchRefresh(productId);
+        reviseDraft(productId);
+
         BusinessEventLog.committed("product", "display_attributes_replaced", "product", productId);
         return displayAttributes.list(productId).stream()
                 .map(a -> new DisplayAttributeVO(a.getAttributeKey(), a.getAttributeValue(), a.getPosition()))
                 .toList();
-    }
-
-    /** 上架前同时校验店铺、分类、品牌、图片和 SKU，避免公开不可购买的商品。 */
-    private void validateReadyForSale(Product product, Shop shop) {
-        Long productId = product.getId();
-        if (!shop.isTradingEnabled()) {
-            throw new BusinessException(409, "店铺已暂停营业");
-        }
-        if (categoryService.detail(product.getCategoryId()).getLevel() < 2) {
-            throw new BusinessException(409, "商品不能归属一级分类");
-        }
-        Long brandId = productMapper.selectBrandId(productId);
-        if (brandId != null) {
-            Brand brand = brandMapper.selectById(brandId);
-            if (brand == null || !Integer.valueOf(1).equals(brand.getEnabled())) {
-                throw new BusinessException(409, "品牌不可用");
-            }
-        }
-        if (product.getName() == null || product.getName().isBlank()
-                || productImageMapper.selectCount(new LambdaQueryWrapper<ProductImage>()
-                .eq(ProductImage::getProductId, productId)) == 0
-                || productImageMapper.selectCount(new LambdaQueryWrapper<ProductImage>()
-                .eq(ProductImage::getProductId, productId).eq(ProductImage::getIsCover, 1)) != 1) {
-            throw new BusinessException(409, "商品资料不完整");
-        }
-        if (skuMapper.selectCount(new LambdaQueryWrapper<Sku>()
-                .eq(Sku::getProductId, productId)
-                .isNotNull(Sku::getOptionSignature)
-                .ne(Sku::getOptionSignature, "")
-                .gt(Sku::getPrice, BigDecimal.ZERO)
-                .eq(Sku::getStatus, "ACTIVE")
-                .ge(Sku::getStock, 0)) == 0) {
-            throw new BusinessException(409, "商品缺少有效SKU");
-        }
     }
 
     /** 校验店铺归属和分页参数，按商品 ID 倒序列出商家管理页并返回总数。 */
@@ -816,20 +691,8 @@ public class ProductServiceImpl implements ProductService {
 
         long total = productMapper.selectCount(new LambdaQueryWrapper<Product>()
                 .eq(Product::getShopId, shopId));
-        long offset = pageSpec.offset();
-
-        List<MerchantProductVO> items = productMapper.selectList(
-                        new LambdaQueryWrapper<Product>()
-                                .eq(Product::getShopId, shopId)
-                                .orderByDesc(Product::getId)
-                                .last("LIMIT " + offset + ", " + size))
-                .stream()
-                .map(product -> new MerchantProductVO(
-                        product.getId(), product.getShopId(),
-                        product.getCategoryId(), productMapper.selectBrandId(product.getId()),
-                        product.getName(), product.getStatus().name()))
-                .toList();
-
+        List<MerchantProductVO> items = pageSpec.offset() >= total ? List.of()
+                : productMapper.selectMerchantPage(shopId, pageSpec.offset(), pageSpec.size());
         return new MerchantProductPageVO(items, page, size, total);
     }
 
@@ -837,9 +700,38 @@ public class ProductServiceImpl implements ProductService {
     @Override
     @Transactional(readOnly = true)
     public MerchantProductDetailVO merchantDetail(Long userId, Long productId) {
+        Product product = requireProduct(productId);
+        merchantShopAccess.requireRole(userId, product.getShopId(), "CATALOG", "商品不存在");
+        return productDetail(product);
+    }
 
-        Product product = requireOwnedProduct(userId, productId, false).product();
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PendingProductListingPage listPendingListings(int page, int size) {
+        PageSpec spec = PageSpec.of(page, size);
+        long total = listingSubmissions.countPending();
+        return new PendingProductListingPage(
+                listingSubmissions.listPending(spec.offset(), spec.size()), spec.page(), spec.size(), total);
+    }
 
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PendingProductListingPage.Detail pendingListingDetail(Long productId) {
+        var pending = listingSubmissions.findPending(productId);
+        if (pending == null)
+            throw new BusinessException(404, "待审商品不存在");
+        return new PendingProductListingPage.Detail(
+                productDetail(productMapper.selectById(productId)), pending.submittedAt());
+    }
+
+    @Override
+    public void requirePendingListingImage(Long productId, Long revision, Long mediaId) {
+        if (!listingSubmissions.hasPendingImage(productId, revision, mediaId))
+            throw new BusinessException(404, "图片不存在");
+    }
+
+    private MerchantProductDetailVO productDetail(Product product) {
+        Long productId = product.getId();
         List<ProductImage> images = productImageMapper.selectList(
                 new LambdaQueryWrapper<ProductImage>()
                         .eq(ProductImage::getProductId, productId)
@@ -867,7 +759,7 @@ public class ProductServiceImpl implements ProductService {
         return new MerchantProductDetailVO(
                 product.getId(), product.getShopId(), product.getCategoryId(),
                 productMapper.selectBrandId(productId), product.getName(), product.getDescription(),
-                coverMediaId, product.getStatus().name(), imageMediaIds, options, skus,
+                coverMediaId, product.getStatus().name(), product.getRevision(), imageMediaIds, options, skus,
                 displayAttributes.list(productId).stream()
                         .map(a -> new DisplayAttributeVO(a.getAttributeKey(), a.getAttributeValue(), a.getPosition()))
                         .toList());

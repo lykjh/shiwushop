@@ -6,6 +6,7 @@ import com.shiwushop.member.MemberSettings;
 import com.shiwushop.member.dto.GrowthAdjustment;
 import com.shiwushop.member.dto.PointAdjustment;
 import com.shiwushop.member.mapper.MemberMapper;
+import com.shiwushop.member.model.MemberAccount;
 import com.shiwushop.member.model.MemberGrowthEntry;
 import com.shiwushop.member.model.MemberPointEntry;
 import com.shiwushop.member.model.MemberPointLot;
@@ -22,6 +23,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Objects;
+import java.util.List;
 import java.util.Map;
 
 import tools.jackson.databind.ObjectMapper;
@@ -94,7 +96,7 @@ public class MemberAdministrationServiceImpl implements MemberAdministrationServ
         entry.setReason(request.reason());
         entry.setEvidenceReference(request.evidenceRef());
         var now = LocalDateTime.now(businessClock);
-        ledger.record(account, entry, now);
+        ledger.record(account, List.of(entry), now);
         // 完整原因及凭据保存在同事务账本，审计只存字段定位，避免截断 500 字凭据。
         String summary = objectMapper.writeValueAsString(Map.of("entryId", entry.getId(),
                 "ledger", "member_growth_entries", "reasonField", "reason", "evidenceField", "evidence_reference",
@@ -146,45 +148,11 @@ public class MemberAdministrationServiceImpl implements MemberAdministrationServ
         entry.setActorUserId(actorId);
         entry.setReason(request.reason());
         entry.setEvidenceReference(request.evidenceRef());
-        if (delta > 0) {
-            // 人工补积分也先抵欠额，不能绕过退款后的欠额约束。
-            long offset = Math.min(delta, account.getPointDebtUnits());
-            var lot = new MemberPointLot();
-            lot.setUserId(userId);
-            lot.setSourceKey(key);
-            lot.setIssuedUnits(delta);
-            lot.setAvailableUnits(delta - offset);
-            lot.setDebtOffsetUnits(offset);
-            lot.setEarnedAt(now);
-            lot.setExpiresAt(expiry);
-            lot.setStatus(delta == offset ? "EXHAUSTED" : "ACTIVE");
-            mapper.insertLot(lot);
-            entry.setAvailableDelta(delta - offset);
-            entry.setDebtDelta(-offset);
-            points.record(account, entry);
-            if (delta > offset)
-                mapper.allocate(entry.getId(), lot.getId(), "ADJUST", delta - offset);
-            if (offset > 0)
-                points.allocateDebtOffset(userId, entry.getId(), lot.getId(), offset,
-                        Math.addExact(account.getPointDebtUnits(), offset));
-        } else {
+        if (delta > 0)
+            creditPoints(account, entry, delta, now, expiry);
+        else {
             entry.setAvailableDelta(delta);
-            points.record(account, entry);
-            long remaining = -delta;
-            for (var lot : mapper.availableLots(userId, now)) {
-                long units = Math.min(remaining, lot.getAvailableUnits());
-                lot.setAvailableUnits(lot.getAvailableUnits() - units);
-                lot.setReversedUnits(lot.getReversedUnits() + units);
-                if (lot.getAvailableUnits() == 0 && lot.getHeldUnits() == 0)
-                    lot.setStatus("EXHAUSTED");
-                mapper.updateLot(lot);
-                mapper.allocate(entry.getId(), lot.getId(), "ADJUST", units);
-                remaining -= units;
-                if (remaining == 0)
-                    break;
-            }
-            if (remaining != 0)
-                throw new IllegalStateException("账户可用积分与来源批次不一致");
+            points.debit(account, entry, now);
         }
         String summary = objectMapper.writeValueAsString(
                 Map.of("entryId", entry.getId(), "ledger", "member_point_entries",
@@ -193,5 +161,30 @@ public class MemberAdministrationServiceImpl implements MemberAdministrationServ
         mapper.auditAdjustment(actorId, userId, "MEMBER_POINTS_ADJUSTED", summary, now);
         return new PointAdjustmentResult(entry.getId(), userId, account.getAvailablePointUnits(),
                 account.getPointDebtUnits());
+    }
+
+    private void creditPoints(MemberAccount account, MemberPointEntry entry, long delta, LocalDateTime now,
+                              LocalDateTime expiry) {
+        long userId = account.getUserId();
+        long debtBefore = account.getPointDebtUnits();
+        // 人工补积分也先抵欠额，不能绕过退款后的欠额约束。
+        long offset = Math.min(delta, debtBefore);
+        var lot = new MemberPointLot();
+        lot.setUserId(userId);
+        lot.setSourceKey(entry.getOperationKey());
+        lot.setIssuedUnits(delta);
+        lot.setAvailableUnits(delta - offset);
+        lot.setDebtOffsetUnits(offset);
+        lot.setEarnedAt(now);
+        lot.setExpiresAt(expiry);
+        lot.setStatus(delta == offset ? "EXHAUSTED" : "ACTIVE");
+        mapper.insertLot(lot);
+        entry.setAvailableDelta(delta - offset);
+        entry.setDebtDelta(-offset);
+        points.record(account, entry);
+        if (delta > offset)
+            mapper.allocate(entry.getId(), lot.getId(), "ADJUST", delta - offset);
+        if (offset > 0)
+            points.allocateDebtOffset(userId, entry.getId(), lot.getId(), offset, debtBefore);
     }
 }

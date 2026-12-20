@@ -6,12 +6,13 @@ import com.shiwushop.trade.dto.cart.CheckoutDTO;
 import com.shiwushop.trade.dto.cart.DirectCheckoutDTO;
 import com.shiwushop.trade.service.CheckoutService;
 import com.shiwushop.trade.service.OrderPaymentService;
-import com.shiwushop.user.service.impl.AccountDeletionRequestService;
+import com.shiwushop.user.service.AccountDeletionRequestService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -28,13 +29,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT, properties = {
-        "spring.autoconfigure.exclude=", "server.port=18127", "shop.member.enabled=false",
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "spring.autoconfigure.exclude=", "shop.member.enabled=false",
         "shop.marketing.enabled=false", "shop.privacy.key-v1-base64=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "spring.datasource.url=jdbc:mysql://127.0.0.1:24306/shiwushop_trade_test4_20261105b"
                 + "?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai",
         "spring.data.redis.host=127.0.0.1", "spring.data.redis.port=28379", "spring.data.redis.database=12"})
 class CheckoutDeletionGateTest {
+    @LocalServerPort int port;
+
     @DynamicPropertySource
     static void credentials(DynamicPropertyRegistry properties) {
         properties.add("spring.datasource.username",
@@ -55,7 +58,7 @@ class CheckoutDeletionGateTest {
             assertTrue(connection.getMetaData().getURL()
                     .startsWith("jdbc:mysql://127.0.0.1:24306/shiwushop_trade_test4_20261105b"));
         }
-        fixture = new CommerceFixture(jdbc, "http://127.0.0.1:18127");
+        fixture = new CommerceFixture(jdbc, "http://127.0.0.1:" + port);
     }
 
     @AfterEach

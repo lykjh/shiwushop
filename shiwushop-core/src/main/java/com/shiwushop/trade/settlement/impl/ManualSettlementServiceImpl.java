@@ -1,13 +1,9 @@
 package com.shiwushop.trade.settlement.impl;
 
-import com.shiwushop.trade.settlement.AfterSaleSettlementFacts;
 import com.shiwushop.common.BusinessException;
-import com.shiwushop.marketing.service.MarketingOrderSettlement;
-import com.shiwushop.marketing.service.MarketingSettlementFacts;
 import com.shiwushop.merchant.service.ShopService;
 import com.shiwushop.trade.entity.order.Order;
-import com.shiwushop.trade.entity.status.OrderStatus;
-import com.shiwushop.trade.mapper.order.OrderMapper;
+import com.shiwushop.trade.settlement.impl.SettlementCalculation.Quote;
 import com.shiwushop.trade.settlement.ManualSettlementService;
 import com.shiwushop.trade.settlement.dto.SettlementRequests;
 import com.shiwushop.trade.settlement.mapper.ManualSettlementMapper;
@@ -19,19 +15,17 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
+
+import static com.shiwushop.trade.settlement.impl.SettlementDigest.hash;
 
 @Service
 @RequiredArgsConstructor
@@ -40,47 +34,21 @@ public class ManualSettlementServiceImpl implements ManualSettlementService {
     private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(2);
     /** 读写人工结算单、明细、状态和调整记录。 */
     private final ManualSettlementMapper settlements;
-    /** 读写订单、付款和履约状态，并提供取消与到期任务查询。 */
-    private final OrderMapper orders;
+    private final SettlementSources sources;
     /** 处理店铺的公开读取、管理及归属变更。 */
     private final ShopService shops;
     /** 账号状态、角色检查和经营者资格。 */
     private final AccountAccess accounts;
-    /** 由持有订单锁的调用方在同一事务内调用。 */
-    private final MarketingOrderSettlement sourceLocks;
-    /** 成交时冻结的营销承担和已执行冲回。 */
-    private final MarketingSettlementFacts marketing;
-    /** 结算读取售后终态与退款事实。 */
-    private final AfterSaleSettlementFacts afterSales;
     /** 提供业务逻辑使用的当前时间。 */
     private final Clock businessClock;
 
-    /**
-     * @param candidate 满足筛选条件的候选记录
-     * @param cashPaid 现金实际支付金额，单位为元
-     * @param cashRefunded 现金退款金额，单位为元
-     * @param subsidy 本次活动或结算计入的补贴金额
-     * @param reversal 与原记账记录关联的冲回结果
-     * @param cost 平台或商家为该项权益承担的成本
-     * @param costReversal 已冲回的权益成本
-     * @param sourceHash 来源数据或请求的摘要
-     * @param includedRefunds 本次核算已纳入的退款信息
-     */
-    private record Quote(SettlementView.Candidate candidate, BigDecimal cashPaid, BigDecimal cashRefunded,
-                         BigDecimal subsidy, BigDecimal reversal, BigDecimal cost, BigDecimal costReversal,
-                         byte[] sourceHash, List<Long> includedRefunds) {
-    }
-
     @Override
-    @Transactional(readOnly = true, isolation = Isolation.READ_COMMITTED)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SettlementView.Candidates candidates(long adminId, long shopId, Long afterId, int size) {
         accounts.requireAdmin(adminId);
         if (shops.findById(shopId) == null)
             throw new BusinessException(404, "店铺不存在");
-        int limit = pageSize(size);
-        var ids = settlements.candidateIds(shopId, afterId, limit + 1);
-        var results = ids.stream().limit(limit).map(id -> quote(orders.selectById(id), null).candidate()).toList();
-        return new SettlementView.Candidates(results, ids.size() > limit ? ids.get(limit - 1) : null);
+        return sources.candidates(shopId, afterId, pageSize(size));
     }
 
     @Override
@@ -99,11 +67,10 @@ public class ManualSettlementServiceImpl implements ManualSettlementService {
 
     private SettlementView.Page page(Long shopId, Long payeeId, Long afterId, int size) {
         int limit = pageSize(size);
-        var ids = settlements.settlementIds(shopId, payeeId, afterId, limit + 1);
-        var summaries = ids.stream().limit(limit).map(id -> settlements.head(id, false))
-                .map(h -> new SettlementView.Summary(h.id(), h.shopId(), h.payeeUserId(), h.status(),
-                        h.amount(), h.paidAmount(), h.createdAt())).toList();
-        return new SettlementView.Page(summaries, ids.size() > limit ? ids.get(limit - 1) : null);
+        var rows = settlements.summaries(shopId, payeeId, afterId, limit + 1);
+        if (rows.size() <= limit)
+            return new SettlementView.Page(rows, null);
+        return new SettlementView.Page(rows.subList(0, limit), rows.get(limit - 1).id());
     }
 
     @Override
@@ -112,7 +79,7 @@ public class ManualSettlementServiceImpl implements ManualSettlementService {
         accounts.requireAdmin(adminId);
         var head = requireHead(id, true);
         if ("PAID".equals(head.status()))
-            syncRefunds(head, adminId);
+            syncRefunds(id, adminId);
         return view(id);
     }
 
@@ -130,17 +97,17 @@ public class ManualSettlementServiceImpl implements ManualSettlementService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public SettlementView.Detail create(long adminId, SettlementRequests.Create request) {
         accounts.requireAdmin(adminId);
-        var selections = request.orders().stream().sorted(Comparator.comparing(SettlementRequests.Selection::orderId))
-                .toList();
-        if (selections.size() != new HashSet<>(selections.stream()
-                .map(SettlementRequests.Selection::orderId).toList()).size())
-            throw new BusinessException(400, "结算订单重复");
+        Map<Long, String> evidence = new TreeMap<>();
+        for (var line : request.orders()) {
+            if (evidence.put(line.orderId(), line.ownershipEvidence().trim()) != null)
+                throw new BusinessException(400, "结算订单重复");
+        }
         var parts = new ArrayList<String>();
         parts.add(request.shopId().toString());
         parts.add(request.payeeUserId().toString());
-        for (var line : selections) {
-            parts.add(line.orderId().toString());
-            parts.add(line.ownershipEvidence().trim());
+        for (var entry : evidence.entrySet()) {
+            parts.add(entry.getKey().toString());
+            parts.add(entry.getValue());
         }
         byte[] requestHash = hash(parts);
         var previous = settlements.byRequest(adminId, request.requestKey());
@@ -156,17 +123,27 @@ public class ManualSettlementServiceImpl implements ManualSettlementService {
             throw new BusinessException(409, "结算请求键内容冲突");
         if (!settlements.lines(id).isEmpty())
             return view(id);
-        BigDecimal amount = ZERO;
-        for (var selection : selections) {
-            sourceLocks.lockSource(selection.orderId());
-            Order order = orders.selectForUpdate(selection.orderId());
+
+        List<Order> locked = new ArrayList<>();
+        for (Long orderId : evidence.keySet()) {
+            Order order = sources.lockOrder(orderId);
             if (order == null || !request.shopId().equals(order.getShopId()))
                 throw new BusinessException(404, "订单不属于该店铺");
-            Quote quote = quote(order, selection.ownershipEvidence());
+            locked.add(order);
+        }
+        var active = settlements.activeOrders(evidence.keySet());
+        if (!active.isEmpty()) {
+            long first = active.stream().min(Long::compare).orElseThrow();
+            throw new BusinessException(409, "订单 " + first + " 已纳入结算单，请刷新候选订单");
+        }
+        var quotes = sources.quotes(locked, evidence);
+        BigDecimal amount = ZERO;
+        for (Order order : locked) {
+            Quote quote = quotes.get(order.getId());
             if (!"PAYABLE".equals(quote.candidate().state()))
                 throw new BusinessException(409, "订单暂不可结算：" + quote.candidate().missingFacts());
             settlements.addLine(id, order.getId(), order.getShopOwnerUserIdAtOrder(),
-                    selection.ownershipEvidence().trim(), quote.cashPaid(), quote.cashRefunded(), quote.subsidy(),
+                    evidence.get(order.getId()), quote.cashPaid(), quote.cashRefunded(), quote.subsidy(),
                     quote.reversal(), quote.cost(), quote.costReversal(), quote.candidate().payableAmount(),
                     quote.sourceHash(), jsonIds(quote.includedRefunds()));
             amount = amount.add(quote.candidate().payableAmount());
@@ -183,138 +160,24 @@ public class ManualSettlementServiceImpl implements ManualSettlementService {
         return view(previous.id());
     }
 
-    private Quote quote(Order order, String ownershipEvidence) {
-        LocalDateTime due = order.getFullyReceivedAt() == null ? null : order.getFullyReceivedAt().plusDays(7);
-        List<String> missing = new ArrayList<>();
-        if (order.getStatus() != OrderStatus.PAID)
-            missing.add("ORDER_NOT_PAID");
-        if (due == null)
-            missing.add("FULL_RECEIPT_MISSING");
-        else if (LocalDateTime.now(businessClock).isBefore(due))
-            missing.add("SEVEN_DAYS_NOT_REACHED");
-        if (!missing.isEmpty())
-            return notPayable(order, due, "INELIGIBLE", missing);
-        if (order.getShopOwnerUserIdAtOrder() == null && (ownershipEvidence == null || ownershipEvidence.isBlank()))
-            missing.add("ORDER_OWNER_SNAPSHOT_MISSING");
-        var progress = orders.fulfillmentProgress(order.getId());
-        if (progress == null || !List.of("RECEIVED", "NO_REMAINING").contains(progress.getReceiptProgress()))
-            return notPayable(order, due, "INELIGIBLE", List.of("FULL_RECEIPT_PROGRESS_INCOMPLETE"));
-        var itemFacts = settlements.itemFacts(order.getId());
-        if (itemFacts.itemCount() == 0)
-            missing.add("ORDER_ITEMS_MISSING");
-        var cases = afterSales.cases(order.getId());
-        if (cases.stream().anyMatch(c -> c.unresolvedAttempts() > 0))
-            missing.add("REFUND_RESULT_UNRESOLVED");
-        if (cases.stream().anyMatch(c -> List.of("REQUESTED", "WAITING_RETURN", "WAITING_RECEIPT", "REFUNDING")
-                .contains(c.status())))
-            missing.add("AFTER_SALE_IN_PROGRESS");
-        if (missing.contains("REFUND_RESULT_UNRESOLVED") || missing.contains("AFTER_SALE_IN_PROGRESS"))
-            return notPayable(order, due, "INELIGIBLE", missing);
-        var promotions = marketing.snapshot(order.getId());
-        var promotion = promotions.totals();
-        var reversals = new HashMap<Long, MarketingSettlementFacts.Reversal>();
-        for (var reversal : promotions.reversals())
-            reversals.put(reversal.caseId(), reversal);
-        BigDecimal cashPaid = ZERO;
-        var payment = settlements.successfulPayment(order.getId());
-        if ("CASH".equals(order.getSettlementKind())) {
-            if (payment == null || payment.amount().compareTo(order.getTotalAmount()) != 0)
-                missing.add("SUCCESSFUL_PAYMENT_MISSING_OR_MISMATCH");
-            else
-                cashPaid = payment.amount();
-        } else if (payment != null || order.getTotalAmount().signum() != 0) {
-            missing.add("NON_CASH_PAYMENT_MISMATCH");
-        }
-        if (Integer.valueOf(1).equals(order.getPricingVersion())) {
-            if (order.getOriginalAmount() == null
-                    || order.getOriginalAmount().subtract(order.getDiscountAmount())
-                    .compareTo(order.getTotalAmount()) != 0
-                    || promotion.cashDiscount().compareTo(order.getDiscountAmount()) != 0
-                    || promotion.cashPlatform().compareTo(order.getPlatformSubsidyAmount()) != 0
-                    || promotion.cashPlatform().add(promotion.cashMerchant())
-                    .compareTo(promotion.cashDiscount()) != 0
-                    || itemFacts.missingPayableItems() != 0
-                    || itemFacts.payableTotal().compareTo(order.getTotalAmount()) != 0)
-                missing.add("ORIGINAL_ALLOCATION_MISMATCH");
-        } else if (!"CASH".equals(order.getSettlementKind())
-                || order.getDiscountAmount().signum() != 0
-                || order.getPlatformSubsidyAmount().signum() != 0) {
-            missing.add("LEGACY_PRICING_SNAPSHOT_MISSING");
-        }
-        if (itemFacts.giftItems() > promotion.giftCostRows()
-                || itemFacts.redeemItems() > promotion.pointCostRows()
-                || ("POINTS".equals(order.getSettlementKind()) && promotion.pointCostRows() == 0)
-                || promotion.invalidCostRows() > 0)
-            missing.add("FROZEN_SUPPLY_COST_MISSING");
-        BigDecimal cashRefunded = ZERO;
-        BigDecimal reversal = ZERO;
-        BigDecimal costReversal = ZERO;
-        var included = new ArrayList<Long>();
-        var sourceParts = new ArrayList<String>(List.of(order.getId().toString(), order.getStatus().name(),
-                order.getSettlementKind(), Objects.toString(order.getFulfillmentState()),
-                Objects.toString(progress), order.getTotalAmount().toPlainString(),
-                Objects.toString(order.getOriginalAmount()), order.getDiscountAmount().toPlainString(),
-                order.getPlatformSubsidyAmount().toPlainString(), Objects.toString(order.getFullyReceivedAt()),
-                Objects.toString(order.getShopOwnerUserIdAtOrder()), Objects.toString(order.getPricingVersion()),
-                Objects.toString(payment == null ? null : payment.id()),
-                Objects.toString(payment == null ? null : payment.amount()),
-                promotion.toString(), itemFacts.toString()));
-        for (var sale : cases) {
-            var share = reversals.get(sale.id());
-            sourceParts.add(sale.toString());
-            sourceParts.add(Objects.toString(share));
-            if (!"REFUNDED".equals(sale.status())) {
-                if (sale.successfulCash().signum() != 0)
-                    missing.add("REFUND_STATUS_MISMATCH");
-                continue;
-            }
-            included.add(sale.id());
-            if (sale.requestedCash().compareTo(sale.successfulCash()) != 0)
-                missing.add("SUCCESSFUL_REFUND_MISMATCH");
-            cashRefunded = cashRefunded.add(sale.successfulCash());
-            if (Integer.valueOf(1).equals(order.getPricingVersion())) {
-                if (share == null || share.pendingRows() > 0 || share.baseRows() != sale.itemCount()
-                        || share.baseCash().compareTo(sale.requestedCash()) != 0)
-                    missing.add("REFUND_ALLOCATION_MISSING_OR_PENDING");
-                else {
-                    reversal = reversal.add(share.cashPlatform());
-                    costReversal = costReversal.add(share.costPlatform());
-                }
-            }
-        }
-        if (cashRefunded.compareTo(cashPaid) > 0
-                || reversal.compareTo(promotion.cashPlatform()) > 0
-                || costReversal.compareTo(promotion.costPlatform()) > 0)
-            missing.add("SOURCE_AMOUNT_NOT_CONSERVED");
-        BigDecimal payable = cashPaid.subtract(cashRefunded).add(promotion.cashPlatform())
-                .subtract(reversal).add(promotion.costPlatform()).subtract(costReversal);
-        if (payable.signum() < 0)
-            missing.add("NEGATIVE_PAYABLE");
-        String state = !missing.isEmpty() ? "REVIEW_REQUIRED" : payable.signum() == 0 ? "NO_PAYMENT" : "PAYABLE";
-        return new Quote(new SettlementView.Candidate(order.getId(), order.getShopId(),
-                order.getShopOwnerUserIdAtOrder(), due, state,
-                missing.isEmpty() ? payable : null, List.copyOf(missing)), cashPaid, cashRefunded,
-                promotion.cashPlatform(), reversal, promotion.costPlatform(), costReversal,
-                hash(sourceParts), List.copyOf(included));
-    }
-
-    private Quote notPayable(Order order, LocalDateTime due, String state, List<String> missing) {
-        return new Quote(new SettlementView.Candidate(order.getId(), order.getShopId(),
-                order.getShopOwnerUserIdAtOrder(), due, state, null, List.copyOf(missing)),
-                ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, null, List.of());
-    }
-
     private void revalidate(ManualSettlementMapper.Head head) {
         if (shops.lockById(head.shopId()) == null)
             throw new BusinessException(409, "结算店铺已不存在，请作废重建");
         accounts.requireShopOwner(head.payeeUserId(), "收款主体不存在");
-        BigDecimal amount = ZERO;
-        for (var line : settlements.lines(head.id())) {
-            sourceLocks.lockSource(line.orderId());
-            Order order = orders.selectForUpdate(line.orderId());
+        var lines = settlements.lines(head.id());
+        List<Order> locked = new ArrayList<>();
+        Map<Long, String> evidence = new HashMap<>();
+        for (var line : lines) {
+            Order order = sources.lockOrder(line.orderId());
             if (order == null || order.getShopId() != head.shopId())
                 throw new BusinessException(409, "结算订单归属已变化，请作废重建");
-            Quote current = quote(order, line.ownershipEvidence());
+            locked.add(order);
+            evidence.put(line.orderId(), line.ownershipEvidence());
+        }
+        var quotes = sources.quotes(locked, evidence);
+        BigDecimal amount = ZERO;
+        for (var line : lines) {
+            Quote current = quotes.get(line.orderId());
             if (!"PAYABLE".equals(current.candidate().state())
                     || !Arrays.equals(current.sourceHash(), line.sourceHash())
                     || current.candidate().payableAmount().compareTo(line.payableAmount()) != 0)
@@ -392,7 +255,7 @@ public class ManualSettlementServiceImpl implements ManualSettlementService {
                     "AMOUNT", difference, null, null, null, null,
                     "实际付款额与冻结应付额不一致，待人工核对",
                     hasText(request.proofReference()) ? request.proofReference() : request.externalReference(), adminId);
-        syncRefunds(requireHead(id, false), adminId);
+        syncRefunds(id, adminId);
         return view(id);
     }
 
@@ -491,30 +354,20 @@ public class ManualSettlementServiceImpl implements ManualSettlementService {
         return view(id);
     }
 
-    private void syncRefunds(ManualSettlementMapper.Head head, long adminId) {
-        for (var line : settlements.lines(head.id())) {
-            sourceLocks.lockSource(line.orderId());
-            orders.selectForUpdate(line.orderId());
-            var refunds = afterSales.cases(line.orderId());
-            Map<Long, MarketingSettlementFacts.Reversal> reversals = new HashMap<>();
-            for (var reversal : marketing.snapshot(line.orderId()).reversals())
-                reversals.put(reversal.caseId(), reversal);
-            for (var sale : refunds) {
-                if (!"REFUNDED".equals(sale.status()) || settlements.includedRefund(line.id(), sale.id()))
-                    continue;
-                var share = reversals.get(sale.id());
-                boolean complete = sale.unresolvedAttempts() == 0
-                        && sale.requestedCash().compareTo(sale.successfulCash()) == 0
-                        && share != null && share.pendingRows() == 0 && share.baseRows() == sale.itemCount()
-                        && share.baseCash().compareTo(sale.requestedCash()) == 0;
-                BigDecimal delta = complete ? sale.successfulCash().add(share.cashPlatform())
-                        .add(share.costPlatform()).negate() : ZERO;
-                String reason = complete ? "登记付款后出现来源退款，待人工处理"
-                        : "登记付款后退款来源证据不完整，待人工核对";
-                addAdjustment(head.id(), line.id(), sale.id(), "REFUND:" + sale.id(),
-                        hash("REFUND", Long.toString(sale.id())), "REFUND", delta, null,
-                        null, null, null, reason, "AFTER_SALE:" + sale.id(), adminId);
-            }
+    private void syncRefunds(long settlementId, long adminId) {
+        for (var refund : sources.pendingRefunds(settlementId)) {
+            var sale = refund.sale();
+            var share = refund.share();
+            boolean complete = sale.unresolvedAttempts() == 0
+                    && sale.requestedCash().compareTo(sale.successfulCash()) == 0
+                    && SettlementCalculation.complete(sale, share);
+            BigDecimal delta = complete ? sale.successfulCash().add(share.cashPlatform())
+                    .add(share.costPlatform()).negate() : ZERO;
+            String reason = complete ? "登记付款后出现来源退款，待人工处理"
+                    : "登记付款后退款来源证据不完整，待人工核对";
+            addAdjustment(settlementId, refund.lineId(), sale.id(), "REFUND:" + sale.id(),
+                    hash("REFUND", Long.toString(sale.id())), "REFUND", delta, null,
+                    null, null, null, reason, "AFTER_SALE:" + sale.id(), adminId);
         }
     }
 
@@ -545,25 +398,6 @@ public class ManualSettlementServiceImpl implements ManualSettlementService {
 
     private static String jsonIds(List<Long> ids) {
         return "[" + String.join(",", ids.stream().map(String::valueOf).toList()) + "]";
-    }
-
-    private static byte[] hash(List<String> parts) {
-        try {
-            var digest = MessageDigest.getInstance("SHA-256");
-            for (String part : parts) {
-                byte[] value = Objects.toString(part, "<null>").getBytes(StandardCharsets.UTF_8);
-                digest.update(Integer.toString(value.length).getBytes(StandardCharsets.US_ASCII));
-                digest.update((byte) ':');
-                digest.update(value);
-            }
-            return digest.digest();
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException(impossible);
-        }
-    }
-
-    private static byte[] hash(String... parts) {
-        return hash(Arrays.asList(parts));
     }
 
     private ManualSettlementMapper.Head requireHead(long id, boolean lock) {

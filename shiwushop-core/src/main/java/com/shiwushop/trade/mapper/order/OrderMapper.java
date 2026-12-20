@@ -35,35 +35,20 @@ public interface OrderMapper extends BaseMapper<Order> {
     Map<Long, OrderRewardSummary> rewardSummaries(@Param("orderIds") List<Long> orderIds);
 
     /** 汇总订单商品的发货、退款及确认收货进度。 */
-    @Select("""
-            SELECT
-              (SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE order_id=#{orderId}) totalQuantity,
-              (SELECT COALESCE(SUM(si.quantity),0) FROM shipment_items si
-                JOIN shipments s ON s.id=si.shipment_id WHERE s.order_id=#{orderId}) shippedQuantity,
-              (SELECT COALESCE(SUM(si.quantity),0) FROM shipment_items si
-                JOIN shipments s ON s.id=si.shipment_id
-                WHERE s.order_id=#{orderId} AND s.status='CONFIRMED') confirmedQuantity,
-              (SELECT COALESCE(SUM(ai.quantity),0) FROM after_sale_items ai
-                JOIN after_sale_cases c ON c.id=ai.case_id
-                WHERE c.order_id=#{orderId} AND c.status='REFUNDED'
-                  AND ai.source_kind='UNSHIPPED') refundedUnshippedQuantity,
-              (SELECT COALESCE(SUM(ai.quantity),0) FROM after_sale_items ai
-                JOIN after_sale_cases c ON c.id=ai.case_id
-                WHERE c.order_id=#{orderId} AND c.status='REFUNDED'
-                  AND ai.source_kind='SHIPMENT') refundedShippedQuantity,
-              (SELECT COALESCE(SUM(ai.quantity),0) FROM after_sale_items ai
-                JOIN after_sale_cases c ON c.id=ai.case_id
-                JOIN shipments s ON s.id=ai.source_shipment_id
-                WHERE c.order_id=#{orderId} AND c.status='REFUNDED'
-                  AND s.status='CONFIRMED') refundedConfirmedQuantity,
-              (SELECT COALESCE(SUM(ai.quantity),0) FROM after_sale_items ai
-                JOIN after_sale_cases c ON c.id=ai.case_id
-                WHERE c.order_id=#{orderId} AND c.status='REFUNDED'
-                  AND ai.source_kind='LEGACY_UNKNOWN') unknownRefundedQuantity,
-              (SELECT COUNT(*) FROM shipments s WHERE s.order_id=#{orderId}
-                  AND s.allocation_state='NEEDS_REVIEW') unresolvedAllocationCount
-            """)
     OrderFulfillmentVO fulfillmentProgress(@Param("orderId") Long orderId);
+
+    @lombok.Getter
+    @lombok.Setter
+    class ProgressRow {
+        private Long orderId;
+        private OrderFulfillmentVO progress;
+    }
+
+    @MapKey("orderId")
+    Map<Long, ProgressRow> fulfillmentByOrder(@Param("ids") List<Long> ids);
+
+    List<Order> settlementCandidates(@Param("shopId") long shopId, @Param("afterId") Long afterId,
+                                     @Param("limit") int limit);
 
     /** 写入结算时冻结的商品名称、规格、数量和单价。 */
     @Insert("""
@@ -118,7 +103,7 @@ public interface OrderMapper extends BaseMapper<Order> {
     @Select("SELECT o.id FROM orders o JOIN marketing_participations p ON p.order_id=o.id "
             + "JOIN marketing_groups g ON g.id=p.group_id "
             + "LEFT JOIN after_sale_cases c ON c.order_id=o.id "
-            + "AND c.request_key=CONCAT('GROUP_FAIL:',o.id) "
+            + "AND c.case_origin='GROUP_FAILED' "
             + "WHERE g.status='FAILED' AND o.status='PAID' "
             + "AND o.fulfillment_state IN ('WAIT_GROUP','STOPPED') "
             + "AND (c.id IS NULL OR c.status='REFUNDING') ORDER BY o.id LIMIT #{limit}")

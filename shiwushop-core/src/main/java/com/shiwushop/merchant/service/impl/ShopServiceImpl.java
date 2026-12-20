@@ -17,10 +17,8 @@ import com.shiwushop.common.logging.BusinessEventLog;
 import com.shiwushop.merchant.entity.shop.Shop;
 import com.shiwushop.merchant.mapper.shop.ShopMapper;
 import com.shiwushop.merchant.mapper.staff.ShopStaffGrantMapper;
-import org.springframework.scheduling.annotation.Scheduled;
+import java.time.Clock;
 import java.time.LocalDate;
-import java.time.ZoneId;
-import com.shiwushop.common.outbox.OutboxEventMapper;
 import com.shiwushop.user.entity.user.UserAccount;
 import com.shiwushop.merchant.service.ShopCategoryAccess;
 import com.shiwushop.merchant.service.ShopService;
@@ -52,6 +50,26 @@ public class ShopServiceImpl implements ShopService {
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<Shop> lockByIds(Collection<Long> ids) {
+        if (ids.isEmpty())
+            return List.of();
+        List<Shop> locked = shopMapper.lockByIds(ids);
+        if (locked.size() != ids.stream().distinct().count())
+            throw new BusinessException(404, "店铺不存在");
+        return locked;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Shop shareById(Long shopId) {
+        Shop shop = shopMapper.selectForShare(shopId);
+        if (shop == null)
+            throw new BusinessException(404, "店铺不存在");
+        return shop;
+    }
+
+    @Override
     public List<Shop> findByIds(Collection<Long> shopIds) {
         return shopMapper.selectBatchIds(shopIds);
     }
@@ -66,36 +84,13 @@ public class ShopServiceImpl implements ShopService {
     private final MediaAssetAccess mediaAssetAccess;
     /** 店铺列表需要分类可见性。 */
     private final ShopCategoryAccess categoryService;
-    /** 保存物流与搜索的待投递事件、认领租约和处理进度。 */
-    private final OutboxEventMapper outboxEventMapper;
     /** 保存店员的商品、库存与履约操作授权。 */
     private final ShopStaffGrantMapper staffGrants;
-
-    /** 到期后的请求会实时拒绝；定期落停业状态并刷新搜索索引。 */
-    @Scheduled(fixedDelay = 5000)
-    @Transactional
-    public void closeExpiredQualifications() {
-        for (Long id : shopMapper.selectExpiredQualificationIds(LocalDate.now(ZoneId.of("Asia/Shanghai")))) {
-            Shop shop = shopMapper.selectForUpdate(id);
-            if (shop != null && Integer.valueOf(1).equals(shop.getEnabled()) && !shop.isQualificationCurrent()) {
-                shopMapper.update(null, new LambdaUpdateWrapper<Shop>()
-                        .eq(Shop::getId, id).set(Shop::getEnabled, 0));
-                queueSearchRefresh(id);
-                BusinessEventLog.committed("merchant", "qualification_expired", "shop", id);
-            }
-        }
-    }
-
-    /** 将店铺变化写入事务发件箱，确保搜索索引随后刷新；写入失败时中断事务。 */
-    private void queueSearchRefresh(Long shopId) {
-        if (outboxEventMapper.insertSearchShopRefresh(shopId) != 1) {
-            throw new IllegalStateException("店铺搜索事件写入失败");
-        }
-    }
+    private final Clock businessClock;
 
     /**
      * 管理员创建店铺，验证经营者账号及店铺标识图片。
-     * 首次开店的普通用户在同一事务内提升为商家，并投递搜索刷新事件。
+     * 首次开店的普通用户在同一事务内提升为商家。
      */
     @Override
     @Transactional
@@ -119,7 +114,7 @@ public class ShopServiceImpl implements ShopService {
 
         // 首次开店时提升为商家；账号角色与店铺创建同事务提交。
         accountAccess.promoteMerchant(owner.getUserId());
-        queueSearchRefresh(shop.getId());
+
         BusinessEventLog.committed("merchant", "shop_created", "shop", shop.getId());
         return toVO(shop);
     }
@@ -150,7 +145,7 @@ public class ShopServiceImpl implements ShopService {
         return toVO(shop);
     }
 
-    /** 修改店铺启用状态，并在事务内写入搜索索引刷新事件。 */
+    /** 修改店铺启用状态。 */
     @Override
     @Transactional
     public ShopVO changeStatus(Long shopId, Integer enabled) {
@@ -159,13 +154,12 @@ public class ShopServiceImpl implements ShopService {
         if (shop == null) {
             throw new BusinessException(404, "店铺不存在");
         }
-        if (Integer.valueOf(1).equals(enabled) && !shop.isQualificationCurrent())
+        if (Integer.valueOf(1).equals(enabled) && !shop.isQualificationCurrent(LocalDate.now(businessClock)))
             throw new BusinessException(409, "店铺资质已失效");
 
         shopMapper.update(null, new LambdaUpdateWrapper<Shop>()
                 .eq(Shop::getId, shopId)
                 .set(Shop::getEnabled, enabled));
-        queueSearchRefresh(shopId);
 
         Shop updatedShop = shopMapper.selectById(shopId);
         BusinessEventLog.committed("merchant", "shop_status_changed", "shop", shopId);
@@ -175,9 +169,10 @@ public class ShopServiceImpl implements ShopService {
     /** 按 ID 返回所有店铺的管理视图，不按启用状态过滤。 */
     @Override
     public List<ShopVO> adminList() {
+        LocalDate today = LocalDate.now(businessClock);
         return shopMapper.selectList(
                 new LambdaQueryWrapper<Shop>().orderByAsc(Shop::getId)
-        ).stream().map(this::toVO).toList();
+        ).stream().map(shop -> toVO(shop, today)).toList();
     }
 
     /** 验证分页和可选分类参数，查询启用中店铺的一页公开列表及总数。 */
@@ -214,13 +209,13 @@ public class ShopServiceImpl implements ShopService {
                 shop.getName(),
                 shop.getLogoMediaId(),
                 shop.getDescription(),
-                shop.isTradingEnabled() ? 1 : 0,
+                shop.isTradingEnabled(LocalDate.now(businessClock)) ? 1 : 0,
                 shopMapper.selectPublicCategories(id));
     }
 
     /**
      * 店主修改店铺资料；更新 SQL 再次附加店主 ID 条件，避免归属检查后转店导致旧店主写入。
-     * 店铺标识图片必须属于当前操作人，修改成功后刷新搜索索引。
+     * 店铺标识图片必须属于当前操作人。
      */
     @Override
     @Transactional
@@ -246,7 +241,7 @@ public class ShopServiceImpl implements ShopService {
         }
 
         Shop updated = shopMapper.selectById(shopId);
-        queueSearchRefresh(shopId);
+
         BusinessEventLog.committed("merchant", "shop_profile_updated", "shop", shopId);
         return toVO(updated);
     }
@@ -255,18 +250,22 @@ public class ShopServiceImpl implements ShopService {
     @Override
     public List<ShopVO> listMine(Long userId) {
         accountAccess.requireMerchant(userId);
-
+        LocalDate today = LocalDate.now(businessClock);
         return shopMapper.selectList(new LambdaQueryWrapper<Shop>()
                         .eq(Shop::getOwnerUserId, userId)
                         .orderByAsc(Shop::getId))
                 .stream()
-                .map(this::toVO)
+                .map(shop -> toVO(shop, today))
                 .toList();
     }
 
     /** 将店铺实体转换为管理接口使用的店铺视图。 */
     private ShopVO toVO(Shop shop) {
+        return toVO(shop, LocalDate.now(businessClock));
+    }
+
+    private ShopVO toVO(Shop shop, LocalDate today) {
         return new ShopVO(shop.getId(), shop.getOwnerUserId(), shop.getName(),
-                shop.getLogoMediaId(), shop.getDescription(), shop.isTradingEnabled() ? 1 : 0);
+                shop.getLogoMediaId(), shop.getDescription(), shop.isTradingEnabled(today) ? 1 : 0);
     }
 }

@@ -4,17 +4,22 @@ import com.shiwushop.trade.settlement.vo.SettlementView;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 @Repository
 @RequiredArgsConstructor
 public class ManualSettlementMapper {
     /** 使用当前数据库连接执行 SQL 和映射结果。 */
     private final JdbcTemplate jdbc;
+    private final NamedParameterJdbcTemplate named;
 
     /**
      * @param id 人工结算 ID
@@ -157,34 +162,56 @@ public class ManualSettlementMapper {
         return byRequest(adminId, key).id();
     }
 
-    public List<Long> candidateIds(long shopId, Long afterId, int size) {
-        return jdbc.queryForList("SELECT id FROM orders WHERE shop_id=? AND (? IS NULL OR id<?) "
-                + "ORDER BY id DESC LIMIT ?", Long.class, shopId, afterId, afterId, size);
+    public Set<Long> activeOrders(Set<Long> orderIds) {
+        if (orderIds.isEmpty())
+            return Set.of();
+        return Set.copyOf(named.queryForList("""
+                SELECT active_order_id FROM manual_settlement_lines WHERE active_order_id IN (:ids)
+                """, Map.of("ids", orderIds), Long.class));
     }
 
-    public List<Long> settlementIds(Long shopId, Long payeeId, Long afterId, int size) {
-        return jdbc.queryForList("SELECT id FROM manual_settlements WHERE (? IS NULL OR shop_id=?) "
-                + "AND (? IS NULL OR payee_user_id=?) AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?",
-                Long.class, shopId, shopId, payeeId, payeeId, afterId, afterId, size);
+    public List<SettlementView.Summary> summaries(Long shopId, Long payeeId, Long afterId, int size) {
+        return jdbc.query("""
+                SELECT id,shop_id,payee_user_id,status,amount,paid_amount,created_at
+                FROM manual_settlements
+                WHERE (? IS NULL OR shop_id=?) AND (? IS NULL OR payee_user_id=?) AND (? IS NULL OR id<?)
+                ORDER BY id DESC LIMIT ?
+                """, (r, row) -> new SettlementView.Summary(r.getLong(1), r.getLong(2), r.getLong(3),
+                r.getString(4), r.getBigDecimal(5), r.getBigDecimal(6), r.getObject(7, LocalDateTime.class)),
+                shopId, shopId, payeeId, payeeId, afterId, afterId, size);
     }
 
-    public PaymentFact successfulPayment(long orderId) {
-        return jdbc.query("SELECT id,amount FROM payment_attempts WHERE order_id=? AND status='SUCCESS' "
-                + "ORDER BY id DESC LIMIT 1", (r, ignored) -> new PaymentFact(r.getLong(1), r.getBigDecimal(2)),
-                orderId).stream().findFirst().orElse(null);
+    public Map<Long, PaymentFact> successfulPayments(List<Long> orderIds) {
+        if (orderIds.isEmpty())
+            return Map.of();
+        Map<Long, PaymentFact> payments = new HashMap<>();
+        named.query("""
+                SELECT order_id,id,amount FROM payment_attempts
+                WHERE success_order_id IN (:ids)
+                """, Map.of("ids", orderIds), rs -> {
+            payments.put(rs.getLong(1), new PaymentFact(rs.getLong(2), rs.getBigDecimal(3)));
+        });
+        return payments;
     }
 
-    public ItemFacts itemFacts(long orderId) {
-        return jdbc.queryForObject("""
-                SELECT COUNT(*),COALESCE(SUM(item_kind='GIFT'),0),COALESCE(SUM(item_kind='REDEEM'),0),
+    public Map<Long, ItemFacts> itemFacts(List<Long> orderIds) {
+        if (orderIds.isEmpty())
+            return Map.of();
+        Map<Long, ItemFacts> facts = new HashMap<>();
+        named.query("""
+                SELECT o.id,COUNT(i.id),COALESCE(SUM(item_kind='GIFT'),0),COALESCE(SUM(item_kind='REDEEM'),0),
                        COALESCE(SUM((item_kind='SALE' AND payable_amount IS NULL)
                          OR (item_kind='REDEEM' AND (payable_amount IS NULL OR payable_amount<>0))
                          OR (item_kind='GIFT' AND payable_amount IS NOT NULL)
                          OR item_kind NOT IN ('SALE','REDEEM','GIFT')),0),
                        COALESCE(SUM(CASE WHEN item_kind='SALE' THEN payable_amount ELSE 0 END),0)
-                FROM order_items WHERE order_id=?
-                """, (r, ignored) -> new ItemFacts(r.getInt(1), r.getInt(2), r.getInt(3),
-                r.getInt(4), r.getBigDecimal(5)), orderId);
+                FROM orders o LEFT JOIN order_items i ON i.order_id=o.id
+                WHERE o.id IN (:ids) GROUP BY o.id
+                """, Map.of("ids", orderIds), rs -> {
+            facts.put(rs.getLong(1), new ItemFacts(rs.getInt(2), rs.getInt(3), rs.getInt(4),
+                    rs.getInt(5), rs.getBigDecimal(6)));
+        });
+        return facts;
     }
 
     public void amount(long id, BigDecimal amount) {
@@ -209,10 +236,17 @@ public class ManualSettlementMapper {
                 + "ORDER BY order_id", LINE, settlementId);
     }
 
-    public boolean includedRefund(long lineId, long caseId) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT JSON_CONTAINS(included_refund_case_ids,"
-                + "CAST(? AS JSON)) FROM manual_settlement_lines WHERE id=?", Boolean.class,
-                Long.toString(caseId), lineId));
+    public record AccountedRefund(long lineId, long caseId) {}
+
+    public Set<AccountedRefund> accountedRefunds(long settlementId) {
+        return Set.copyOf(jdbc.query("""
+                SELECT l.id, r.case_id FROM manual_settlement_lines l
+                JOIN JSON_TABLE(l.included_refund_case_ids, '$[*]' COLUMNS (case_id BIGINT PATH '$')) r
+                WHERE l.settlement_id=?
+                UNION ALL
+                SELECT line_id,source_case_id FROM manual_settlement_adjustments
+                WHERE settlement_id=? AND source_case_id IS NOT NULL
+                """, (rs, row) -> new AccountedRefund(rs.getLong(1), rs.getLong(2)), settlementId, settlementId));
     }
 
     public int approve(long id, long adminId, String key, LocalDateTime now) {

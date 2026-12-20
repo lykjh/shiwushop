@@ -118,15 +118,16 @@ public class BrowserFlow {
     }
 
     static String cookie(HttpServletRequest request, String name) {
+        Cookie[] cookies = request.getCookies();
+        if (cookies == null)
+            return null;
         String value = null;
-        if (request.getCookies() != null) {
-            for (Cookie cookie : request.getCookies()) {
-                if (name.equals(cookie.getName())) {
-                    if (value != null)
-                        return null;
-                    value = cookie.getValue();
-                }
-            }
+        for (Cookie cookie : cookies) {
+            if (!name.equals(cookie.getName()))
+                continue;
+            if (value != null)
+                return null;
+            value = cookie.getValue();
         }
         return value;
     }

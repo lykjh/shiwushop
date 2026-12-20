@@ -47,10 +47,9 @@ public class ShipmentExpiryJob {
                 log.warn("自动确认收货失败，shipmentId={}", shipmentId, failure);
             }
         }
+        var backlog = shipmentMapper.dueBacklog(LocalDateTime.now(clock));
         log.info("物流到期扫描 processed={} failed={} durationMs={} overdueSeconds={} overdueCount={}", processed,
-                failed,
-                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started),
-                shipmentMapper.oldestDueSeconds(LocalDateTime.now(clock)),
-                shipmentMapper.dueCount(LocalDateTime.now(clock)));
+                failed, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started),
+                backlog.oldestSeconds(), backlog.overdueCount());
     }
 }

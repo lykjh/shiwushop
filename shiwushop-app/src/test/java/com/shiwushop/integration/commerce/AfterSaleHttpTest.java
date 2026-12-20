@@ -2,7 +2,7 @@ package com.shiwushop.integration.commerce;
 
 import com.shiwushop.support.*;
 import com.shiwushop.payment.service.*;
-import com.shiwushop.payment.service.impl.LocalSimulationGateway;
+import com.shiwushop.trade.service.impl.LocalSimulationGateway;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;

@@ -1,12 +1,14 @@
 package com.shiwushop.system.member;
 
 import com.shiwushop.ShiwushopApplication;
-import com.shiwushop.payment.service.impl.SdkAlipayGateway;
+import com.shiwushop.trade.service.impl.LocalSimulationGateway;
 import com.shiwushop.support.PaymentHttpFixture;
+import com.shiwushop.support.WallClockAuthentication;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 
 import java.time.*;
@@ -22,6 +24,7 @@ public final class MemberSystemApplication {
     }
 
     @TestConfiguration
+    @Import(WallClockAuthentication.class)
     static class SystemConfiguration {
         @Bean
         @Primary
@@ -32,8 +35,8 @@ public final class MemberSystemApplication {
 
         @Bean
         @Primary
-        SdkAlipayGateway memberSystemGateway() {
-            var gateway = mock(SdkAlipayGateway.class);
+        LocalSimulationGateway memberSystemGateway() {
+            var gateway = mock(LocalSimulationGateway.class);
             PaymentHttpFixture.configure(gateway);
             return gateway;
         }

@@ -13,8 +13,11 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Pattern;
 
 @Slf4j
@@ -22,6 +25,7 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class MediaOrphanCleanup {
     /** 受清理器管理的图片文件名格式：UUID 加 png 或 jpg 扩展名。 */
+    private static final int BATCH_SIZE = 256;
     private static final Pattern STORED_IMAGE = Pattern.compile(
             "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\\.(png|jpg)");
     /** 保存上传媒体的归属、用途、可用状态和文件存储键。 */
@@ -51,31 +55,58 @@ public class MediaOrphanCleanup {
         }
         Instant cutoff = Instant.now().minus(retentionHours, ChronoUnit.HOURS);
         int deleted = 0;
+        var candidates = new ArrayList<String>(BATCH_SIZE);
         try (DirectoryStream<Path> files = Files.newDirectoryStream(root)) {
             for (Path file : files) {
                 String name = file.getFileName().toString();
-                boolean storedImage = STORED_IMAGE.matcher(name).matches();
-                boolean uploadTemp = (name.startsWith("source-") || name.startsWith("upload-"))
-                        && name.endsWith(".tmp");
-                if (!storedImage && !uploadTemp)
+                if (name.endsWith(".tmp") && (name.startsWith("source-") || name.startsWith("upload-"))) {
+                    deleted += deleteOldFile(file, cutoff);
                     continue;
-                try {
-                    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-                            || !Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS).toInstant().isBefore(cutoff))
-                        continue;
-                    // 先核对持久记录；数据库不可用时停止清理，避免误删已入库图片。
-                    if (storedImage && assets.existsByStorageKey(name))
-                        continue;
-                    if (Files.deleteIfExists(file))
-                        deleted++;
-                } catch (IOException e) {
-                    log.warn("图片残留文件清理失败 name={} type={}", name, e.getClass().getSimpleName());
+                }
+                if (!STORED_IMAGE.matcher(name).matches() || !oldRegularFile(file, cutoff))
+                    continue;
+                candidates.add(name);
+                if (candidates.size() == BATCH_SIZE) {
+                    deleted += deleteOrphans(root, candidates, cutoff);
+                    candidates.clear();
                 }
             }
+            if (!candidates.isEmpty())
+                deleted += deleteOrphans(root, candidates, cutoff);
         } catch (IOException | DirectoryIteratorException e) {
             log.warn("图片目录扫描失败 type={}", e.getClass().getSimpleName());
         }
         if (deleted > 0)
             log.info("图片残留文件清理完成 deleted={}", deleted);
+    }
+
+    private int deleteOrphans(Path root, List<String> candidates, Instant cutoff) {
+        // 只操作扫描到的文件，查询失败时整批保留。删除前重新检查，避免处理已被替换的新文件。
+        var orphans = assets.unreferencedKeys(candidates);
+        int deleted = 0;
+        for (String name : candidates) {
+            if (orphans.contains(name))
+                deleted += deleteOldFile(root.resolve(name), cutoff);
+        }
+        return deleted;
+    }
+
+    private static boolean oldRegularFile(Path file, Instant cutoff) {
+        try {
+            var attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return attrs.isRegularFile() && attrs.lastModifiedTime().toInstant().isBefore(cutoff);
+        } catch (IOException e) {
+            log.warn("图片残留文件检查失败 name={} type={}", file.getFileName(), e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    private static int deleteOldFile(Path file, Instant cutoff) {
+        try {
+            return oldRegularFile(file, cutoff) && Files.deleteIfExists(file) ? 1 : 0;
+        } catch (IOException e) {
+            log.warn("图片残留文件清理失败 name={} type={}", file.getFileName(), e.getClass().getSimpleName());
+            return 0;
+        }
     }
 }

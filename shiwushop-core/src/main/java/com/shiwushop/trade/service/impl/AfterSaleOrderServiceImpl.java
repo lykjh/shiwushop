@@ -1,9 +1,11 @@
 package com.shiwushop.trade.service.impl;
 
 import com.shiwushop.common.BusinessException;
+import com.shiwushop.member.dto.RewardLine;
 import com.shiwushop.trade.entity.order.Order;
 import com.shiwushop.trade.entity.order.OrderItem;
 import com.shiwushop.trade.entity.payment.PaymentAttempt;
+import com.shiwushop.trade.entity.shipment.ShipmentAllocation;
 import com.shiwushop.trade.entity.shipment.Shipment;
 import com.shiwushop.trade.entity.status.PaymentAttemptStatus;
 import com.shiwushop.trade.mapper.order.OrderMapper;
@@ -14,6 +16,8 @@ import com.shiwushop.trade.mapper.shipment.ShipmentItemMapper;
 import com.shiwushop.trade.service.AfterSaleOrderService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
+import java.util.List;
 
 /** 保留原售后订单锁顺序；查询和锁都使用调用方事务连接。 */
 @Service
@@ -31,7 +35,7 @@ public class AfterSaleOrderServiceImpl implements AfterSaleOrderService {
     private final PaymentAttemptMapper payments;
 
     @Override
-    public java.util.List<com.shiwushop.member.dto.RewardLine> rewardLines(Long orderId) {
+    public List<RewardLine> rewardLines(Long orderId) {
         return items.rewardLines(orderId);
     }
 
@@ -46,8 +50,8 @@ public class AfterSaleOrderServiceImpl implements AfterSaleOrderService {
     }
 
     @Override
-    public OrderItem item(Long itemId) {
-        return items.selectById(itemId);
+    public List<OrderItem> itemsForOrder(Long orderId) {
+        return items.selectForOrder(orderId);
     }
 
     @Override
@@ -56,18 +60,8 @@ public class AfterSaleOrderServiceImpl implements AfterSaleOrderService {
     }
 
     @Override
-    public java.util.List<Shipment> shipments(Long orderId) {
-        return shipments.selectAllByOrderId(orderId);
-    }
-
-    @Override
-    public int shippedQuantity(Long orderItemId) {
-        return shipmentItems.shippedQuantity(orderItemId);
-    }
-
-    @Override
-    public int shipmentQuantity(Long shipmentId, Long orderItemId) {
-        return shipmentItems.quantity(shipmentId, orderItemId);
+    public List<ShipmentAllocation> allocations(Long orderId) {
+        return shipmentItems.allocations(orderId);
     }
 
     @Override

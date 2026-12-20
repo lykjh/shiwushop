@@ -2,7 +2,6 @@ package com.shiwushop.unit.merchant;
 
 import com.shiwushop.common.BusinessException;
 import com.shiwushop.common.media.MediaAssetAccess;
-import com.shiwushop.common.outbox.OutboxEventMapper;
 import com.shiwushop.merchant.entity.shop.Shop;
 import com.shiwushop.merchant.mapper.shop.ShopMapper;
 import com.shiwushop.merchant.service.MerchantShopAccess;
@@ -17,11 +16,24 @@ import static org.mockito.Mockito.*;
 
 class ShopServiceImplTest {
     @Test
+    void sharedReadUsesSharedGuardAndRejectsMissingShop() {
+        var mapper = mock(ShopMapper.class);
+        var service = new ShopServiceImpl(mapper, mock(AccountAccess.class), mock(MerchantShopAccess.class),
+                mock(MediaAssetAccess.class), mock(ShopCategoryAccess.class), mock(ShopStaffGrantMapper.class), java.time.Clock.systemUTC());
+        var shop = new Shop();
+        shop.setId(1L);
+        when(mapper.selectForShare(1L)).thenReturn(shop);
+        assertSame(shop, service.shareById(1L));
+        assertEquals(404, assertThrows(BusinessException.class, () -> service.shareById(2L)).getCode());
+        verify(mapper, never()).selectForUpdate(any());
+    }
+
+    @Test
     void lockByIdReturnsLockedShopOrNotFound() {
         var mapper = mock(ShopMapper.class);
         var service = new ShopServiceImpl(mapper, mock(AccountAccess.class), mock(MerchantShopAccess.class),
-                mock(MediaAssetAccess.class), mock(ShopCategoryAccess.class), mock(OutboxEventMapper.class),
-                mock(ShopStaffGrantMapper.class));
+                mock(MediaAssetAccess.class), mock(ShopCategoryAccess.class),
+                mock(ShopStaffGrantMapper.class), java.time.Clock.systemUTC());
         var shop = new Shop();
         shop.setId(1L);
         when(mapper.selectForUpdate(1L)).thenReturn(shop);
@@ -37,7 +49,7 @@ class ShopServiceImplTest {
         var accounts = mock(AccountAccess.class);
         var grants = mock(ShopStaffGrantMapper.class);
         var service = new ShopServiceImpl(mapper, accounts, mock(MerchantShopAccess.class),
-                mock(MediaAssetAccess.class), mock(ShopCategoryAccess.class), mock(OutboxEventMapper.class), grants);
+                mock(MediaAssetAccess.class), mock(ShopCategoryAccess.class), grants, java.time.Clock.systemUTC());
         var shop = new Shop();
         shop.setId(9L);
         shop.setOwnerUserId(4L);

@@ -28,10 +28,12 @@ import static org.junit.jupiter.api.Assertions.*;
 class LocalSimulationPaymentHttpTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry properties) {
-        properties.add("spring.datasource.url", () -> "jdbc:mysql://127.0.0.1:3306/shiwushop_sim_payment_20261108?serverTimezone=Asia/Shanghai");
-        properties.add("spring.datasource.username", () -> "root");
+        properties.add("spring.datasource.url", () -> "jdbc:mysql://127.0.0.1:"
+                + System.getenv().getOrDefault("SIM_DB_PORT", "3306")
+                + "/shiwushop_sim_payment_20261108?serverTimezone=Asia/Shanghai");
+        properties.add("spring.datasource.username", () -> System.getenv().getOrDefault("SIM_DB_USER", "root"));
         properties.add("spring.datasource.password", () -> Objects.requireNonNull(System.getenv("SIM_DB_PASSWORD")));
-        properties.add("spring.data.redis.port", () -> 6379);
+        properties.add("spring.data.redis.port", () -> System.getenv().getOrDefault("SIM_REDIS_PORT", "6379"));
     }
 
     @Autowired JdbcTemplate jdbc;

@@ -1,13 +1,12 @@
 package com.shiwushop.unit.trade;
 
-import com.shiwushop.aftersale.service.AfterSaleService;
+import com.shiwushop.trade.service.OrderReversalService;
 import com.shiwushop.common.BusinessException;
-import com.shiwushop.common.outbox.OutboxEventMapper;
+import org.springframework.context.ApplicationEventPublisher;
 import com.shiwushop.marketing.service.MarketingOrderSettlement;
 import com.shiwushop.member.service.MemberRewardService;
 import com.shiwushop.merchant.service.MerchantShopAccess;
 import com.shiwushop.payment.service.AlipayGateway;
-import com.shiwushop.product.service.ProductStockService;
 import com.shiwushop.trade.entity.order.Order;
 import com.shiwushop.trade.entity.shipment.Shipment;
 import com.shiwushop.trade.entity.status.OrderStatus;
@@ -19,6 +18,9 @@ import com.shiwushop.trade.mapper.payment.PaymentAttemptMapper;
 import com.shiwushop.trade.mapper.shipment.ShipmentAuditMapper;
 import com.shiwushop.trade.mapper.shipment.ShipmentMapper;
 import com.shiwushop.trade.service.impl.OrderPaymentServiceImpl;
+import com.shiwushop.trade.service.impl.PaymentConfirmation;
+import com.shiwushop.trade.service.impl.PaymentExpiry;
+import com.shiwushop.trade.service.impl.PaymentQrCheckout;
 import com.shiwushop.trade.service.impl.ShipmentServiceImpl;
 import com.shiwushop.user.service.AccountAccess;
 import org.junit.jupiter.api.Test;
@@ -43,7 +45,7 @@ class ZeroCashCancellationRegressionTest {
     void cancellationStopsFulfillmentAndRepeatedRequestDoesNotCreateAnotherAfterSale() {
         OrderMapper orders = mock(OrderMapper.class);
         OrderItemMapper items = mock(OrderItemMapper.class);
-        AfterSaleService afterSales = mock(AfterSaleService.class);
+        OrderReversalService afterSales = mock(OrderReversalService.class);
         PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
         when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
 
@@ -59,9 +61,10 @@ class ZeroCashCancellationRegressionTest {
         when(items.selectForOrder(10L)).thenReturn(List.of());
 
         OrderPaymentServiceImpl service = new OrderPaymentServiceImpl(orders, items,
-                mock(PaymentAttemptMapper.class), mock(AlipayGateway.class), mock(ProductStockService.class),
-                transactions, mock(AccountAccess.class), Clock.systemUTC(), mock(MemberRewardService.class),
-                mock(MarketingOrderSettlement.class), afterSales);
+                mock(PaymentAttemptMapper.class), mock(AlipayGateway.class),
+                transactions, mock(AccountAccess.class), Clock.systemUTC(),
+                mock(MarketingOrderSettlement.class), afterSales, mock(PaymentConfirmation.class),
+                mock(PaymentQrCheckout.class), mock(PaymentExpiry.class));
 
         assertEquals("CANCELLED", service.cancelOrder(7L, 10L));
         when(orders.selectOne(any())).thenReturn(order);
@@ -69,8 +72,8 @@ class ZeroCashCancellationRegressionTest {
         assertEquals("CANCELLED", service.cancelOrder(7L, 10L));
         ShipmentMapper shipments = mock(ShipmentMapper.class);
         ShipmentServiceImpl shipping = new ShipmentServiceImpl(shipments, mock(ShipmentItemMapper.class),
-                orders, mock(OrderItemMapper.class),
-                mock(OutboxEventMapper.class), mock(ShipmentAuditMapper.class),
+                orders,
+                mock(ApplicationEventPublisher.class), mock(ShipmentAuditMapper.class),
                 mock(MerchantShopAccess.class), mock(AccountAccess.class), Clock.systemUTC(),
                 mock(MemberRewardService.class));
         BusinessException stopped = assertThrows(BusinessException.class,

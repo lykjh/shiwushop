@@ -2,6 +2,7 @@ package com.shiwushop.trade.shipment;
 
 import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
 import org.apache.rocketmq.common.ServiceState;
+import org.apache.rocketmq.common.message.MessageQueue;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.health.contributor.AbstractHealthIndicator;
 import org.springframework.boot.health.contributor.Health;
@@ -28,7 +29,7 @@ public class ShipmentRocketHealthIndicator extends AbstractHealthIndicator {
         try {
             var queues = consumer.fetchSubscribeMessageQueues(ShipmentRocketConfig.TOPIC);
             var client = implementation.getmQClientFactory();
-            for (String broker : queues.stream().map(q -> q.getBrokerName()).distinct().toList()) {
+            for (String broker : queues.stream().map(MessageQueue::getBrokerName).distinct().toList()) {
                 String address = client.findBrokerAddressInPublish(broker);
                 var connections = client.getMQClientAPIImpl().getConsumerConnectionList(
                         address, ShipmentRocketConfig.TOPIC, 3000);

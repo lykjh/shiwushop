@@ -29,13 +29,13 @@ public class ShipmentRocketConfig {
             @Value("${shop.shipment.rocket-name-server:}") String nameServer,
             @Value("${shop.shipment.rocket-preflight-verified:false}") boolean preflightVerified) {
         if (!preflightVerified)
-            throw new IllegalArgumentException("RocketMQ 未通过部署预检：必须核对 Broker timer 和 24h 上限");
+            throw new IllegalArgumentException("RocketMQ 未通过部署预检：必须核对 Broker timer 和 3 天上限（259200 秒）");
         if (nameServer.isBlank() || nameServer.matches(".*:28081(?:[;].*)?$"))
             throw new IllegalArgumentException("rocket-name-server 必须为 NameServer 地址，不能为 Proxy gRPC 28081");
         return nameServer;
     }
 
-    /** Template 由 Spring 启停，发送超时和重试保持由 outbox 统一控制。 */
+    /** Template 由 Spring 启停；发送失败由包裹到期扫描补偿。 */
     @Bean
     RocketMQTemplate shipmentRocketTemplate(String shipmentRocketNameServer) {
         var producer = new DefaultMQProducer(TOPIC + "-publisher");
@@ -64,18 +64,18 @@ public class ShipmentRocketConfig {
         return consumer;
     }
 
-    /** 事务代理返回后才确认消费；异常交给 Broker 重投，eventId 仍由业务事务去重。 */
+    /** 收货事务返回后确认消费；异常交给 Broker 重投，包裹状态保证业务幂等。 */
     @Bean
     MessageListenerConcurrently shipmentRocketListener(ShipmentConfirmConsumer consumer) {
         return (messages, context) -> {
             for (var message : messages) {
-                String eventId = new String(message.getBody(), StandardCharsets.UTF_8);
+                String payload = new String(message.getBody(), StandardCharsets.UTF_8);
                 log.info("shipment_receive transport=rocket messageId={} attempt={} receivedAt={}",
                         message.getMsgId(), message.getReconsumeTimes() + 1, Instant.now());
                 try {
-                    consumer.handle(eventId);
-                    log.info("shipment_commit transport=rocket eventId={} messageId={} committedAt={}",
-                            eventId, message.getMsgId(), Instant.now());
+                    consumer.handle(payload);
+                    log.info("shipment_commit transport=rocket payload={} messageId={} committedAt={}",
+                            payload, message.getMsgId(), Instant.now());
                 } catch (RuntimeException failure) {
                     log.warn("shipment_consume_failed transport=rocket messageId={}", message.getMsgId(), failure);
                     return ConsumeConcurrentlyStatus.RECONSUME_LATER;

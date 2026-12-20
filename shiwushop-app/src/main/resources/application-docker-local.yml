@@ -10,3 +10,4 @@ spring:
 shop:
   shipment:
     rocket-name-server: localhost:29876
+    simulation-enabled: true

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -33,6 +34,7 @@ import static org.mockito.Mockito.*;
         "spring.datasource.hikari.maximum-pool-size=12",
         "shop.privacy.key-v1-base64=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@Import(WallClockAuthentication.class)
 class MarketingCouponHttpTest {
     @LocalServerPort
     int port;
@@ -55,7 +57,7 @@ class MarketingCouponHttpTest {
     @MockitoSpyBean
     com.shiwushop.marketing.MarketingSettings marketingSettings;
     @org.springframework.test.context.bean.override.mockito.MockitoBean(name = "localSimulationGateway")
-    com.shiwushop.payment.service.impl.LocalSimulationGateway gateway;
+    com.shiwushop.trade.service.impl.LocalSimulationGateway gateway;
     CommerceFixture fixture;
     HttpAccountClient adminClient, reviewerClient;
     TestAccounts.Account admin;
@@ -457,7 +459,7 @@ class MarketingCouponHttpTest {
     @Autowired
     com.shiwushop.marketing.MonthlyCouponScheduler monthly;
     @Autowired
-    com.shiwushop.marketing.service.impl.MonthlyCouponService monthlyService;
+    com.shiwushop.marketing.service.MonthlyCouponService monthlyService;
 
     @org.springframework.boot.test.context.TestConfiguration
     static class ClockConfig {

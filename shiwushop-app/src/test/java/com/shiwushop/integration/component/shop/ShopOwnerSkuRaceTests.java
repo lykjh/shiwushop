@@ -16,6 +16,9 @@ import com.shiwushop.merchant.service.ShopService;
 import com.shiwushop.user.service.RegisterService;
 import com.shiwushop.common.captcha.CaptchaProofStore;
 import com.shiwushop.support.TestRegistration;
+import com.shiwushop.product.mapper.product.InventoryMovementMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -30,7 +33,11 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 
 @SpringBootTest
 class ShopOwnerSkuRaceTests {
@@ -53,33 +60,71 @@ class ShopOwnerSkuRaceTests {
     @Autowired
     private JdbcTemplate jdbc;
 
-    @Test
-    void transferWaitsForAlreadyAuthorizedSkuUpdate() throws Exception {
-        Long oldOwner = user("MERCHANT");
-        Long newOwner = user("USER");
-        Shop shop = new Shop();
+    @MockitoSpyBean
+    private InventoryMovementMapper movements;
+    private Long oldOwner;
+    private Long newOwner;
+    private final Shop shop = new Shop();
+    private final Category category = new Category();
+    private final Product product = new Product();
+    private final Sku sku = new Sku();
+
+    @BeforeEach
+    void prepare() {
+        oldOwner = user("MERCHANT");
+        newOwner = user("USER");
         shop.setName("青禾家居店" + oldOwner);
         shop.setOwnerUserId(oldOwner);
         shop.setEnabled(1);
         shopMapper.insert(shop);
-        Category category = new Category();
         category.setName("家居收纳" + oldOwner);
         category.setLevel(1);
         category.setVisible(1);
         category.setSortOrder(0);
         categories.insert(category);
-        Product product = new Product();
         product.setShopId(shop.getId());
         product.setCategoryId(category.getId());
         product.setName("桌面收纳盒");
         product.setStatus(ProductStatus.DRAFT);
         productMapper.insert(product);
-        Sku sku = new Sku();
         sku.setProductId(product.getId());
         sku.setOptionSignature("a".repeat(64));
         sku.setPrice(new BigDecimal("10.00"));
         sku.setStock(3);
         skus.insert(sku);
+    }
+
+    @AfterEach
+    void cleanup() {
+        jdbc.update("DELETE FROM outbox_events WHERE aggregate_type='PRODUCT' AND aggregate_id=?", product.getId());
+        jdbc.update("DELETE FROM inventory_movements WHERE sku_id=?", sku.getId());
+        jdbc.update("DELETE FROM skus WHERE id=?", sku.getId());
+        jdbc.update("DELETE FROM products WHERE id=?", product.getId());
+        jdbc.update("DELETE FROM shops WHERE id=?", shop.getId());
+        jdbc.update("DELETE FROM categories WHERE id=?", category.getId());
+        jdbc.update("DELETE FROM user_accounts WHERE user_id IN (?,?)", oldOwner, newOwner);
+        jdbc.update("DELETE FROM users WHERE id IN (?,?)", oldOwner, newOwner);
+    }
+
+    @Test
+    void lostMovementRollsBackPriceStockAndRevision() {
+        Long id = product.getId();
+        Long revision = productMapper.selectById(id).getRevision();
+        doReturn(0).when(movements).insertMerchantAdjust(eq(sku.getId()), eq(1), eq(4), anyString());
+        var update = new MerchantSkuUpdateDTO();
+        update.setPrice(new BigDecimal("12.00"));
+        update.setStock(4);
+        assertThrows(IllegalStateException.class, () -> products.updateMerchantSku(oldOwner, id, sku.getId(), update));
+        Sku current = skus.selectById(sku.getId());
+        assertEquals(3, current.getStock());
+        assertEquals(new BigDecimal("10.00"), current.getPrice());
+        assertEquals(revision, productMapper.selectById(id).getRevision());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_movements WHERE sku_id=?",
+                Integer.class, sku.getId()));
+    }
+
+    @Test
+    void transferWaitsForAlreadyAuthorizedSkuUpdate() throws Exception {
 
         CountDownLatch checkedOwner = new CountDownLatch(1);
         CountDownLatch proceed = new CountDownLatch(1);
@@ -108,14 +153,6 @@ class ShopOwnerSkuRaceTests {
             assertEquals(new BigDecimal("12.00"), skus.selectById(sku.getId()).getPrice());
         } finally {
             proceed.countDown();
-            jdbc.update("DELETE FROM outbox_events WHERE aggregate_type='PRODUCT' AND aggregate_id=?", product.getId());
-            jdbc.update("DELETE FROM inventory_movements WHERE sku_id=?", sku.getId());
-            jdbc.update("DELETE FROM skus WHERE id=?", sku.getId());
-            jdbc.update("DELETE FROM products WHERE id=?", product.getId());
-            jdbc.update("DELETE FROM shops WHERE id=?", shop.getId());
-            jdbc.update("DELETE FROM categories WHERE id=?", category.getId());
-            jdbc.update("DELETE FROM user_accounts WHERE user_id IN (?,?)", oldOwner, newOwner);
-            jdbc.update("DELETE FROM users WHERE id IN (?,?)", oldOwner, newOwner);
         }
     }
 

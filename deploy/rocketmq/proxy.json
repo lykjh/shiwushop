@@ -1,6 +1,6 @@
 {
   "rocketMQClusterName": "shiwushop-rocket-test",
   "grpcServerPort": 28081,
-  "maxDelayTimeMills": 86400000,
+  "maxDelayTimeMills": 259200000,
   "grpcClientProducerMaxAttempts": 1
 }

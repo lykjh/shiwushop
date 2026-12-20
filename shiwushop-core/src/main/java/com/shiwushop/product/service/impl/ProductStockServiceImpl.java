@@ -1,13 +1,17 @@
 package com.shiwushop.product.service.impl;
 
+import com.shiwushop.product.vo.stock.OrderDeduction;
+import com.shiwushop.product.vo.stock.ReturnLine;
+import com.shiwushop.product.vo.stock.ProductSale;
 import com.shiwushop.common.BusinessException;
-import com.shiwushop.common.outbox.OutboxEventMapper;
 import com.shiwushop.merchant.service.MerchantShopAccess;
 import com.shiwushop.product.entity.product.Product;
 import com.shiwushop.product.entity.product.Sku;
 import com.shiwushop.product.entity.inventory.MarketingInventoryMovement;
 import com.shiwushop.product.vo.stock.MarketingStockMovement;
+import com.shiwushop.product.dto.inventory.InventoryMovementReason;
 import com.shiwushop.product.mapper.product.InventoryMovementMapper;
+import com.shiwushop.product.mapper.product.InventoryMovementMapper.StockReturn;
 import com.shiwushop.product.mapper.product.ProductMapper;
 import com.shiwushop.product.mapper.product.SkuMapper;
 import com.shiwushop.product.service.ProductStockService;
@@ -17,8 +21,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.Collection;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.HashMap;
+import java.util.TreeMap;
 
 /** 交易和售后只提交业务动作；库存与流水一起成功或随调用方事务回滚。 */
 @Service
@@ -31,8 +38,6 @@ public class ProductStockServiceImpl implements ProductStockService {
     private final ProductMapper products;
     /** 保存和查询 SKU 的各类库存增减流水。 */
     private final InventoryMovementMapper movements;
-    /** 保存物流与搜索的待投递事件、认领租约和处理进度。 */
-    private final OutboxEventMapper outbox;
     /** 商家归属检查。 */
     private final MerchantShopAccess shops;
 
@@ -92,42 +97,62 @@ public class ProductStockServiceImpl implements ProductStockService {
         } catch (DuplicateKeyException e) {
             throw new BusinessException(409, "活动划拨操作键与原请求冲突", e);
         }
-        if (outbox.insertSearchProductRefresh(product.getId()) != 1)
-            throw new IllegalStateException("商品搜索事件写入失败");
         return new MarketingStockMovement(movement.getId(), (int) after, normalDelta, false);
     }
 
     @Override
-    public void deductForOrder(Long skuId, Long itemId, int quantity, int balance, String key) {
-        if (skus.decreaseStock(skuId, quantity) != 1)
-            throw new BusinessException(409, "库存不足", Map.of("reason", "OUT_OF_STOCK", "skuId", skuId), null);
-        movements.insertOrderDeduct(skuId, itemId, -quantity, balance, key);
+    public void deductForOrder(Long orderId, List<OrderDeduction> lines) {
+        if (lines.isEmpty() || skus.deductForOrder(lines) != lines.size())
+            throw new BusinessException(409, "库存不足", Map.of("reason", "OUT_OF_STOCK"), null);
+        if (movements.insertOrderDeductions(orderId, lines) != lines.size())
+            throw new BusinessException(409, "库存流水写入不完整");
     }
 
     @Override
-    public void returnCancelledOrder(Long skuId, Long itemId, int quantity, String key) {
-        if (skus.increaseStock(skuId, quantity) != 1)
-            throw new BusinessException(409, "库存归还失败");
-        movements.insertOrderCancelReturn(skuId, itemId, quantity, skus.selectStock(skuId), key);
+    public void returnCancelledOrder(List<ReturnLine> lines) {
+        restore(lines, InventoryMovementReason.ORDER_CANCEL_RETURN);
     }
 
     @Override
-    public void returnRefund(Long skuId, Long itemId, int quantity, String key) {
-        if (skus.increaseStock(skuId, quantity) != 1)
+    public void returnRefund(List<ReturnLine> lines) {
+        restore(lines, InventoryMovementReason.REFUND_RETURN);
+    }
+
+    private void restore(List<ReturnLine> lines, InventoryMovementReason reason) {
+        if (lines.isEmpty())
+            return;
+        var ids = lines.stream().map(ReturnLine::skuId).distinct().sorted().toList();
+        var locked = skus.selectForUpdateByIds(ids);
+        var byId = new HashMap<Long, Sku>();
+        for (var sku : locked)
+            byId.put(sku.getId(), sku);
+        if (byId.size() != ids.size())
+            throw new BusinessException(409, "待返还的商品规格不存在");
+
+        // 旧订单可有多行同一 SKU。库存只写最终值，流水保留原明细顺序与逐笔余额。
+        var rows = new ArrayList<StockReturn>(lines.size());
+        for (var line : lines) {
+            var sku = byId.get(line.skuId());
+            long balance = (long) sku.getStock() + line.quantity();
+            if (line.quantity() <= 0 || balance > Integer.MAX_VALUE)
+                throw new BusinessException(409, "库存返还数量异常或超出上限");
+            sku.setStock((int) balance);
+            rows.add(new StockReturn(line, (int) balance));
+        }
+        if (skus.restoreStock(locked) != locked.size())
             throw new BusinessException(409, "库存返还失败");
-        movements.insertRefundReturn(skuId, itemId, quantity, skus.selectStock(skuId), key);
+        if (movements.insertReturns(reason, rows) != rows.size())
+            throw new BusinessException(409, "库存返还流水写入不完整");
     }
 
     @Override
-    public void recordSale(Long productId, int quantity) {
-        products.increaseSoldCount(productId, quantity);
-    }
-
-    @Override
-    public void refreshProducts(Collection<Long> productIds) {
-        productIds.stream().distinct().forEach(id -> {
-            if (outbox.insertSearchProductRefresh(id) != 1)
-                throw new IllegalStateException("商品搜索事件写入失败");
-        });
+    public void recordSales(List<ProductSale> sales) {
+        if (sales.isEmpty())
+            return;
+        var quantities = new TreeMap<Long, Long>();
+        for (var sale : sales)
+            quantities.merge(sale.productId(), sale.quantity(), Math::addExact);
+        products.increaseSoldCounts(quantities.entrySet().stream()
+                .map(entry -> new ProductSale(entry.getKey(), entry.getValue())).toList());
     }
 }

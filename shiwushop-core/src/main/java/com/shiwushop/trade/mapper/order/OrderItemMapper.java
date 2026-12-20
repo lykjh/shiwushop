@@ -10,6 +10,8 @@ import java.util.List;
 
 /** 读取订单明细、优惠分摊和会员权益核对所需的数据。 */
 public interface OrderItemMapper extends BaseMapper<OrderItem> {
+    int insertSaleItems(@Param("items") List<OrderItem> items);
+
     /** 查询订单项的优惠金额，按调用方身份选择是否返回承担方分摊。 */
     @Select("""
             SELECT a.order_item_id,a.activity_id,a.benefit_kind kind,a.amount discount_amount,

@@ -11,19 +11,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 两个独立应用进程共享数据库；栅栏同时放行 HTTP 请求，核对全局库存与幂等结果。 */
 class MultiInstanceCheckoutSystemIT {
-    String peer() {
-        String peer = System.getProperty("system.peer-url");
-        assertNotNull(peer);
-        assertTrue(peer.matches("http://127\\.0\\.0\\.1:[0-9]+"));
-        assertNotEquals(SystemEnvironment.base(), peer);
-        return peer;
-    }
-
     @Test
     void differentBuyersOnTwoInstancesCannotOversellTheLastItem() throws Exception {
         var jdbc = SystemEnvironment.database();
         try (var first = new CommerceFixture(jdbc, SystemEnvironment.base());
-             var second = new CommerceFixture(jdbc, peer()); var pool = Executors.newFixedThreadPool(2)) {
+             var second = new CommerceFixture(jdbc, SystemEnvironment.peer()); var pool = Executors.newFixedThreadPool(2)) {
             jdbc.update("UPDATE skus SET stock=1 WHERE id=?", first.sku);
             var barrier = new CyclicBarrier(2);
             Map<String, Object> secondBody = new HashMap<>(second.direct("peer-last", 1, "19.90"));
@@ -50,7 +42,7 @@ class MultiInstanceCheckoutSystemIT {
         var jdbc = SystemEnvironment.database();
         var json = new ObjectMapper();
         try (var first = new CommerceFixture(jdbc, SystemEnvironment.base());
-             var secondClient = CommerceFixture.login(peer(), first.buyer); var pool = Executors.newFixedThreadPool(
+             var secondClient = CommerceFixture.login(SystemEnvironment.peer(), first.buyer); var pool = Executors.newFixedThreadPool(
                 2)) {
             var barrier = new CyclicBarrier(2);
             var body = first.direct("two-instance-same-key", 1, "19.90");

@@ -143,13 +143,15 @@ public interface MarketingOrderMapper {
     int quotaDelta(@Param("code") String code, @Param("user") long user, @Param("held") int held,
                    @Param("paid") int paid, @Param("cap") int cap);
 
-    /** 按预算 ID 顺序锁定订单涉及的预算。 */
+    record OrderBudget(long id, long activityId, Long shopId) {}
+
+    /** 按预算 ID 顺序加锁，退款可直接按承担方读取原订单分摊。 */
     @Select("""
-            SELECT b.id FROM marketing_budgets b WHERE EXISTS
+            SELECT b.id,b.activity_id,b.shop_id FROM marketing_budgets b WHERE EXISTS
               (SELECT 1 FROM marketing_budget_holds h WHERE h.budget_id=b.id AND h.source_kind='ORDER' AND h.source_id=#{order})
             ORDER BY b.id FOR UPDATE
             """)
-    List<Long> lockOrderBudgets(long order);
+    List<OrderBudget> lockOrderBudgets(long order);
 
     /**
      * @param saleItem 售后单中的商品处理项

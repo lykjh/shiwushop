@@ -31,8 +31,13 @@
         FROM media_assets WHERE id = #{mediaId} AND status = 'READY'
     </select>
 
-    <select id="existsByStorageKey" resultType="boolean">
-        SELECT EXISTS (SELECT 1 FROM media_assets WHERE storage_key = #{storageKey})
+    <select id="unreferencedKeys" resultType="string">
+        SELECT candidate.storage_key
+        FROM (
+            <foreach collection="keys" item="key" separator=" UNION ALL ">
+                SELECT #{key} AS storage_key
+            </foreach>
+        ) candidate
+        WHERE NOT EXISTS (SELECT 1 FROM media_assets m WHERE m.storage_key = candidate.storage_key)
     </select>
-
 </mapper>

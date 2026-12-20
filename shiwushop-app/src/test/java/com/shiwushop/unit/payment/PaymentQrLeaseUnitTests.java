@@ -1,6 +1,5 @@
 package com.shiwushop.unit.payment;
 
-import com.shiwushop.user.service.AccountAccess;
 import com.shiwushop.payment.service.AlipayGateway;
 import com.shiwushop.trade.entity.order.Order;
 import com.shiwushop.trade.entity.payment.PaymentAttempt;
@@ -8,17 +7,18 @@ import com.shiwushop.trade.entity.status.OrderStatus;
 import com.shiwushop.trade.entity.status.PaymentAttemptStatus;
 import com.shiwushop.trade.mapper.order.OrderItemMapper;
 import com.shiwushop.trade.mapper.order.OrderMapper;
-import com.shiwushop.common.outbox.OutboxEventMapper;
+
 import com.shiwushop.trade.mapper.payment.PaymentAttemptMapper;
-import com.shiwushop.product.mapper.product.InventoryMovementMapper;
-import com.shiwushop.product.mapper.product.ProductMapper;
-import com.shiwushop.product.mapper.product.SkuMapper;
-import com.shiwushop.trade.service.impl.OrderPaymentServiceImpl;
+import com.shiwushop.trade.service.impl.PaymentConfirmation;
+import com.shiwushop.trade.service.impl.PaymentQrCheckout;
 import com.shiwushop.marketing.service.MarketingOrderSettlement;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
-import org.mockito.InjectMocks;
+import com.shiwushop.product.service.ProductStockService;
+import com.shiwushop.trade.service.OrderReversalService;
+
+import static org.mockito.Mockito.mock;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -30,10 +30,8 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.when;
@@ -47,36 +45,30 @@ class PaymentQrLeaseUnitTests {
     @Mock
     PaymentAttemptMapper payments;
     @Mock
-    SkuMapper skus;
-    @Mock
-    ProductMapper products;
-    @Mock
-    InventoryMovementMapper movements;
-    @Mock
-    OutboxEventMapper outbox;
-    @Mock
     AlipayGateway gateway;
     @Mock
     PlatformTransactionManager transactions;
-    @Mock
-    AccountAccess accounts;
     @Mock
     Clock clock;
     @Mock
     com.shiwushop.member.service.MemberRewardService memberRewards;
     @Mock
     MarketingOrderSettlement promotions;
-    @InjectMocks
-    OrderPaymentServiceImpl service;
 
     @Test
     void commitsClaimBeforeCallingGatewayAndCommitsSavedQrAfterward() {
+        PaymentConfirmation confirmation = new PaymentConfirmation(orders, orderItems, payments,
+                gateway, mock(ProductStockService.class), transactions, clock, memberRewards, promotions,
+                mock(OrderReversalService.class));
+        PaymentQrCheckout service = new PaymentQrCheckout(orders, payments, gateway, transactions, clock,
+                promotions, confirmation);
         Clock fixed = Clock.fixed(Instant.parse("2026-10-26T06:00:00Z"), ZoneId.of("Asia/Shanghai"));
         when(clock.instant()).thenAnswer(invocation -> fixed.instant());
         when(clock.getZone()).thenReturn(fixed.getZone());
         LocalDateTime now = LocalDateTime.now(fixed);
         Order order = new Order();
         order.setId(10L);
+        order.setTotalAmount(new BigDecimal("20.00"));
         order.setStatus(OrderStatus.UNPAID);
         order.setPayExpiresAt(now.plusMinutes(15));
         PaymentAttempt attempt = new PaymentAttempt();

@@ -4,17 +4,21 @@ import com.shiwushop.support.TestRegistration;
 
 import com.shiwushop.user.dto.user.RegisterDTO;
 import com.shiwushop.common.privacy.PrivacyCipher;
+import com.shiwushop.trade.dto.shipment.ShipmentCreateDTO;
+import com.shiwushop.trade.dto.shipment.ShipmentPackageCreateDTO;
+import com.shiwushop.trade.vo.shipment.ShipmentVO;
 import com.shiwushop.trade.entity.order.Order;
 import com.shiwushop.merchant.entity.shop.Shop;
 import com.shiwushop.trade.entity.shipment.Shipment;
 import com.shiwushop.trade.entity.status.OrderStatus;
 import com.shiwushop.trade.entity.status.ShipmentStatus;
 import com.shiwushop.trade.mapper.order.OrderMapper;
-import com.shiwushop.common.outbox.OutboxEventMapper;
+
 import com.shiwushop.merchant.mapper.shop.ShopMapper;
 import com.shiwushop.trade.mapper.shipment.ShipmentMapper;
 import com.shiwushop.trade.service.ShipmentService;
 import com.shiwushop.user.service.RegisterService;
+import org.apache.ibatis.session.SqlSession;
 import org.junit.jupiter.api.Test;
 import com.shiwushop.common.captcha.CaptchaProofStore;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,17 +32,24 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 import static com.shiwushop.support.MockLogin.withMockLogin;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(properties = "shop.privacy.key-v1-base64=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+@SpringBootTest(properties = {"shop.privacy.key-v1-base64=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "shop.shipment.simulation-enabled=true"})
 @AutoConfigureMockMvc
 @Transactional
 class ShipmentFlowTests {
@@ -53,15 +64,81 @@ class ShipmentFlowTests {
     @Autowired
     private JdbcTemplate jdbc;
     @Autowired
+    private SqlSession sqlSession;
+    @Autowired
     private ShopMapper shops;
     @Autowired
     private OrderMapper orders;
     @Autowired
     private ShipmentMapper shipments;
     @Autowired
-    private OutboxEventMapper outbox;
-    @Autowired
     private ShipmentService shipmentService;
+
+    @Test
+    void shipmentQueriesStayBoundedForManyLinesAndPackages() {
+        Long merchant = user("MERCHANT");
+        Long buyer = user("USER");
+        Shop shop = shop(merchant);
+        Long shopId = shop.getId();
+        Long whole = orderWithTwelveLines(shop, buyer);
+        int before = selectCount();
+        var single = shipmentService.ship(merchant, shopId, whole, new ShipmentCreateDTO("顺丰速运", "SF" + whole));
+        int wholeReads = selectCount() - before;
+        assertEquals(12, single.items().size());
+        assertTrue(single.items().stream().allMatch(item -> item.quantity() == 2));
+
+        Long split = orderWithTwelveLines(shop, buyer);
+        var items = jdbc.query("SELECT id FROM order_items WHERE order_id=? ORDER BY id",
+                (rs, row) -> new ShipmentPackageCreateDTO.Item(rs.getLong(1), 1), split);
+        String key = UUID.randomUUID().toString();
+        String tracking = "SF" + split;
+        before = selectCount();
+        var first = shipmentService.shipPackage(merchant, shopId, split,
+                new ShipmentPackageCreateDTO(key, "顺丰速运", tracking, items.reversed()));
+        int splitReads = selectCount() - before;
+        assertEquals(items.stream().map(item -> new ShipmentVO.Item(item.orderItemId(), 1)).toList(), first.items());
+        assertEquals(first, shipmentService.shipPackage(merchant, shopId, split,
+                new ShipmentPackageCreateDTO(key, "顺丰速运", tracking, items)));
+
+        var expected = new ArrayList<ShipmentVO>();
+        expected.add(first);
+        for (var item : items) {
+            var parcel = shipmentService.shipPackage(merchant, shopId, split, new ShipmentPackageCreateDTO(
+                    UUID.randomUUID().toString(), "顺丰速运", tracking + "-" + item.orderItemId(), List.of(item)));
+            assertEquals(List.of(new ShipmentVO.Item(item.orderItemId(), 1)), parcel.items());
+            expected.add(parcel);
+        }
+        before = selectCount();
+        var buyerView = shipmentService.buyerPackages(buyer, split);
+        int buyerReads = selectCount() - before;
+        before = selectCount();
+        var merchantView = shipmentService.merchantPackages(merchant, shopId, split);
+        int merchantReads = selectCount() - before;
+        assertEquals(expected, buyerView);
+        assertEquals(expected, merchantView);
+        System.out.printf("SQL shipments 12 lines whole=%d partial=%d 13 packages buyer=%d merchant=%d%n",
+                wholeReads, splitReads, buyerReads, merchantReads);
+        assertAll(
+                () -> assertTrue(wholeReads > 0 && wholeReads <= 16, "整单 12 行 SELECT 次数 " + wholeReads),
+                () -> assertTrue(splitReads > 0 && splitReads <= 16, "逐包 12 行 SELECT 次数 " + splitReads),
+                () -> assertTrue(buyerReads > 0 && buyerReads <= 4, "买家 13 包 SELECT 次数 " + buyerReads),
+                () -> assertTrue(merchantReads > 0 && merchantReads <= 5, "商家 13 包 SELECT 次数 " + merchantReads));
+    }
+
+    private Long orderWithTwelveLines(Shop shop, Long buyer) {
+        Long id = order(shop, buyer, OrderStatus.PAID).getId();
+        Long sku = jdbc.queryForObject("SELECT sku_id FROM order_items WHERE order_id=?", Long.class, id);
+        jdbc.update("UPDATE orders SET total_amount=960 WHERE id=?", id);
+        jdbc.update("UPDATE order_items SET quantity=2 WHERE order_id=?", id);
+        for (int i = 1; i < 12; i++)
+            orders.insertCheckoutItem(id, sku, "组合装" + i, "标准版", 2, new BigDecimal("40.00"));
+        return id;
+    }
+
+    private int selectCount() {
+        sqlSession.clearCache();
+        return jdbc.queryForObject("SHOW SESSION STATUS LIKE 'Com_select'", (rs, row) -> rs.getInt(2));
+    }
 
     @Test
     void shipsOnceAndBuyerConfirmationIsIdempotent() throws Exception {
@@ -88,14 +165,9 @@ class ShipmentFlowTests {
         assertEquals(1,
                 jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE action='SHIPMENT_CREATED' AND target_id=?",
                         Integer.class, shipments.selectByOrderId(order.getId()).getId()));
-        assertEquals(1, jdbc.queryForObject(
+        assertEquals(0, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM outbox_events WHERE aggregate_type='SHIPMENT' AND aggregate_id=?",
                 Integer.class, shipments.selectByOrderId(order.getId()).getId()));
-        Long eventId = jdbc.queryForObject(
-                "SELECT id FROM outbox_events WHERE aggregate_type='SHIPMENT' AND aggregate_id=?",
-                Long.class, shipments.selectByOrderId(order.getId()).getId());
-        assertEquals(shipments.selectByOrderId(order.getId()).getId(),
-                outbox.selectShipmentEvent(eventId).getShipmentId());
 
         mvc.perform(get(path).with(withMockLogin(session(merchant)))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("SHIPPED"));
@@ -108,6 +180,43 @@ class ShipmentFlowTests {
                 "SELECT COUNT(*) FROM audit_events WHERE action='SHIPMENT_CONFIRMED_BY_BUYER' AND target_id=?",
                 Integer.class, shipments.selectByOrderId(order.getId()).getId()));
         assertEquals(OrderStatus.PAID, orders.selectById(order.getId()).getStatus());
+    }
+
+    @Test
+    void onlySigningSchedulesAndRepeatedStepsDoNotChangeDeadline() throws Exception {
+        Long merchant = user("MERCHANT");
+        Long buyer = user("USER");
+        Shop shop = shop(merchant);
+        Order order = order(shop, buyer, OrderStatus.PAID);
+        var parcel = shipmentService.ship(merchant, shop.getId(), order.getId(),
+                new com.shiwushop.trade.dto.shipment.ShipmentCreateDTO("顺丰", "SF123"));
+        Long id = parcel.shipmentId();
+        assertNull(parcel.autoConfirmAt());
+        jdbc.update("UPDATE shipments SET shipped_at=NOW()-INTERVAL 15 DAY WHERE id=?", id);
+        assertTrue(shipmentService.confirmDue(id));
+        assertEquals(ShipmentStatus.SHIPPED, shipments.selectById(id).getStatus());
+
+        String route = "/merchant/shops/" + shop.getId() + "/orders/" + order.getId()
+                + "/shipments/" + id + "/simulate-tracking";
+        String signed = "{\"step\":\"SIGNED\"}";
+        mvc.perform(post(route).with(withMockLogin(session(buyer))).contentType(MediaType.APPLICATION_JSON)
+                        .content(signed)).andExpect(status().isNotFound());
+        mvc.perform(post(route).with(withMockLogin(session(merchant))).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"step\":\"IN_TRANSIT\"}")).andExpect(status().isOk());
+        assertFalse(shipmentService.dueShipmentIds().contains(id));
+        mvc.perform(post(route).with(withMockLogin(session(merchant))).contentType(MediaType.APPLICATION_JSON)
+                        .content(signed)).andExpect(status().isOk());
+        Shipment signedParcel = shipments.selectById(id);
+        assertNotNull(signedParcel.getSimulatedInTransitAt());
+        assertEquals(signedParcel.getCarrierSignedAt().plusDays(3), signedParcel.getAutoConfirmAt());
+        assertFalse(shipmentService.confirmDue(id));
+        mvc.perform(post(route).with(withMockLogin(session(merchant))).contentType(MediaType.APPLICATION_JSON)
+                        .content(signed)).andExpect(status().isOk());
+        assertEquals(signedParcel.getCarrierSignedAt(), shipments.selectById(id).getCarrierSignedAt());
+        assertEquals(signedParcel.getAutoConfirmAt(), shipments.selectById(id).getAutoConfirmAt());
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM outbox_events WHERE aggregate_type='SHIPMENT' AND aggregate_id=?",
+                Integer.class, id));
     }
 
     @Test
@@ -144,10 +253,18 @@ class ShipmentFlowTests {
         shipmentService.ship(merchant, shop.getId(), order.getId(),
                 new com.shiwushop.trade.dto.shipment.ShipmentCreateDTO("顺丰", "SF123"));
         Shipment shipment = shipments.selectByOrderId(order.getId());
-        shipment.setShippedAt(LocalDateTime.now().minusDays(11));
-        shipment.setAutoConfirmAt(LocalDateTime.now().minusDays(1));
+        shipment.setShippedAt(LocalDateTime.now().minusDays(12));
+        shipment.setCarrierSignedAt(shipment.getShippedAt().plusDays(1));
+        shipment.setAutoConfirmAt(shipment.getCarrierSignedAt().plusDays(3));
         shipments.updateById(shipment);
 
+        var deadline = shipments.selectById(shipment.getId()).getAutoConfirmAt();
+        assertFalse(shipments.selectDueIds(deadline.minusSeconds(1), 50).contains(shipment.getId()));
+        var due = shipments.selectDueIds(deadline.plusSeconds(7), 50);
+        assertTrue(due.contains(shipment.getId()));
+        var backlog = shipments.dueBacklog(deadline.plusSeconds(7));
+        assertEquals(due.size(), backlog.overdueCount());
+        assertEquals(7L, backlog.oldestSeconds());
         shipmentService.confirmDue(shipment.getId());
         shipmentService.confirmDue(shipment.getId());
         mvc.perform(post("/orders/{id}/shipment/confirm", order.getId()).with(withMockLogin(session(buyer))))
@@ -164,8 +281,9 @@ class ShipmentFlowTests {
         shipmentService.ship(merchant, shop.getId(), order.getId(),
                 new com.shiwushop.trade.dto.shipment.ShipmentCreateDTO("顺丰", "SF123"));
         Shipment shipment = shipments.selectByOrderId(order.getId());
-        shipment.setShippedAt(LocalDateTime.now().minusDays(11));
-        shipment.setAutoConfirmAt(LocalDateTime.now().minusDays(1));
+        shipment.setShippedAt(LocalDateTime.now().minusDays(12));
+        shipment.setCarrierSignedAt(shipment.getShippedAt().plusDays(1));
+        shipment.setAutoConfirmAt(shipment.getCarrierSignedAt().plusDays(3));
         shipments.updateById(shipment);
 
         String tradeNo = UUID.randomUUID().toString();
@@ -188,6 +306,11 @@ class ShipmentFlowTests {
                         "VALUES (?,?,?,40,'SUCCESS',NOW(),NOW())", caseId, paymentId, UUID.randomUUID().toString());
 
         assertFalse(shipmentService.dueShipmentIds().contains(shipment.getId()));
+        var now = LocalDateTime.now();
+        assertFalse(shipments.selectDueIds(now, 50).contains(shipment.getId()));
+        var backlog = shipments.dueBacklog(now);
+        assertEquals(0L, backlog.overdueCount());
+        assertNull(backlog.oldestSeconds());
         shipmentService.confirmDue(shipment.getId());
         assertEquals(ShipmentStatus.SHIPPED, shipments.selectByOrderId(order.getId()).getStatus());
     }

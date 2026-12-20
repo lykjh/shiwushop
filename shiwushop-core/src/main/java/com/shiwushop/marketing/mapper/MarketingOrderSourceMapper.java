@@ -55,6 +55,22 @@ public interface MarketingOrderSourceMapper {
             """)
     Scope lockScope(long id);
 
+    /** 秒杀只修改活动 SKU 计数，其余表以共享当前读核对状态，避免活动级买家互斥。 */
+    @Select("""
+            SELECT a.id activity_id,s.id activity_sku_id,p.shop_id,p.id product_id,k.id sku_id,
+              a.activity_type business_type,a.status,s.scope_role,p.status product_status,k.status sku_status,
+              a.start_at,a.end_at,s.activity_price,s.point_cost_units,s.team_size,s.participation_seconds,
+              s.per_user_limit,s.sales_limit
+            FROM marketing_activity_skus s JOIN marketing_activities a ON a.id=s.activity_id
+            JOIN skus k ON k.id=s.sku_id JOIN products p ON p.id=k.product_id WHERE s.id=#{id}
+            FOR UPDATE OF s FOR SHARE OF a,p,k
+            """)
+    Scope lockFlashScope(long id);
+
+    /** 在参与记录外键取得共享锁前锁定本行，避免后续更新计数时升级死锁。 */
+    @Select("SELECT id FROM marketing_activity_skus WHERE id=#{id} FOR UPDATE")
+    Long lockFlashSku(long id);
+
     /**
      * @param id 活动参与记录 ID
      * @param activitySkuId 活动 SKU ID
@@ -250,10 +266,18 @@ public interface MarketingOrderSourceMapper {
             "WHERE id=#{id} AND status='QUALIFIED' AND purchase_expires_at>#{now}")
     int orderBargain(@Param("id") long id, @Param("now") LocalDateTime now);
 
-    /** 将指定参与对应的已下单砍价单关闭。 */
-    @Update("UPDATE marketing_bargains SET status='CLOSED',version=version+1 " +
-            "WHERE participation_id=#{participation} AND status='ORDERED'")
-    int closeBargain(long participation);
+    /** 关闭已下单的砍价单并归还其发起额度。 */
+    @Update("""
+            UPDATE marketing_bargains b
+            JOIN marketing_activity_skus s ON s.id=b.activity_sku_id
+            JOIN marketing_activities a ON a.id=s.activity_id
+            JOIN marketing_user_quotas q ON q.activity_code=a.activity_code AND q.user_id=b.user_id
+                AND q.quota_kind='OPEN_BARGAIN' AND q.period_key='ALL'
+            SET b.status='CLOSED', b.version=b.version+1,
+                q.reserved_count=q.reserved_count-1, q.version=q.version+1
+            WHERE b.participation_id=#{participation} AND b.status='ORDERED' AND q.reserved_count>0
+            """)
+    int closeBargainAndReleaseQuota(long participation);
 
     /** 对仍处于预留状态且绑定该订单的参与记录写入处理结果。 */
     @Update("UPDATE marketing_participations SET status=#{state},paid_at=IF(#{state}='PAID',#{now},paid_at) " +

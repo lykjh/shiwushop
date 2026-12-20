@@ -8,7 +8,6 @@ import lombok.Data;
 
 import java.time.LocalDateTime;
 import java.time.LocalDate;
-import java.time.ZoneId;
 
 @Data
 @TableName("shops")
@@ -40,13 +39,13 @@ public class Shop {
     private LocalDateTime updatedAt;
 
     /** 到期日包含当天；存量店铺没有资质期限。 */
-    public boolean isTradingEnabled() {
-        return Integer.valueOf(1).equals(enabled) && isQualificationCurrent();
+    public boolean isTradingEnabled(LocalDate today) {
+        return Integer.valueOf(1).equals(enabled) && isQualificationCurrent(today);
     }
 
-    public boolean isQualificationCurrent() {
+    public boolean isQualificationCurrent(LocalDate today) {
         return !Integer.valueOf(1).equals(qualificationRevoked)
                 && (qualificationValidUntil == null
-                    || !qualificationValidUntil.isBefore(LocalDate.now(ZoneId.of("Asia/Shanghai"))));
+                    || !qualificationValidUntil.isBefore(today));
     }
 }

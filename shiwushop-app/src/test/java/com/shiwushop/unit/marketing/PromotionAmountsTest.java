@@ -13,9 +13,20 @@ class PromotionAmountsTest {
     @Test
     void withdrawnUnitIsReusedWithoutReallocatingTheOccupiedMiddleUnit() {
         var occupied = new RefundUnits.Range(2, 2, 3, 0);
-        var refund = RefundUnits.select(new BigDecimal("0.10"), 3, 2, List.of(occupied));
+        var units = new RefundUnits(new BigDecimal("0.10"), 3);
+        units.reserve(1, new RefundUnits.Range[]{occupied});
+        var refund = units.select(2);
         assertEquals(List.of(new RefundUnits.Range(1, 1, 4, 0),
                 new RefundUnits.Range(3, 3, 3, 0)), refund);
+    }
+
+    @Test
+    void overlappingRefundRangesMustNotFreeAUnitTwice() {
+        var first = new RefundUnits.Range(1, 2, 200, 0);
+        var second = new RefundUnits.Range(2, 3, 200, 0);
+        var units = new RefundUnits(new BigDecimal("5.00"), 5);
+        units.reserve(2, new RefundUnits.Range[]{first});
+        assertThrows(IllegalStateException.class, () -> units.reserve(2, new RefundUnits.Range[]{second}));
     }
 
     @Test

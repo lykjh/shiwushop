@@ -10,10 +10,13 @@ import java.util.List;
  * @param carrierName 运单上的承运商名称
  * @param trackingNo 承运商提供的物流单号
  * @param shippedAt 订单包裹实际发货时间
+ * @param simulatedInTransitAt 模拟运输节点时间
+ * @param carrierSignedAt 物流签收时间
  * @param autoConfirmAt 包裹预定自动确认收货的时间
  * @param confirmedAt 业务确认完成的时间
  * @param confirmSource 确认收货的来源，例如买家操作或超时处理
  * @param items 当前返回的明细列表
+ * @param simulationEnabled 当前环境是否提供模拟物流入口
  */
 public record ShipmentVO(
     /** 关联发货包裹 ID。 */
@@ -28,14 +31,17 @@ public record ShipmentVO(
     String trackingNo,
     /** 包裹发货时间。 */
     LocalDateTime shippedAt,
-    /** 该包裹发货后 10 天的自动收货截止时间。 */
+    LocalDateTime simulatedInTransitAt,
+    LocalDateTime carrierSignedAt,
+    /** 该包裹签收后 3 天的自动收货截止时间。 */
     LocalDateTime autoConfirmAt,
     /** 包裹确认收货时间。 */
     LocalDateTime confirmedAt,
     /** 确认收货来源：BUYER 买家、SYSTEM 系统自动确认。 */
     String confirmSource,
     /** 当前对象的明细列表。 */
-    List<Item> items
+    List<Item> items,
+    boolean simulationEnabled
 ) {
     /**
      * @param orderItemId 订单明细项 ID

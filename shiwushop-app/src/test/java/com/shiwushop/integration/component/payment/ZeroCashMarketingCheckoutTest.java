@@ -25,10 +25,9 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT, properties = {
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.autoconfigure.exclude=", "shop.marketing.enabled=true", "shop.member.enabled=true",
         "shop.member.reward-start-at=2026-11-01T00:00:00", "shop.member.scan-delay-ms=3600000",
-        "server.port=18128",
         "spring.datasource.url=jdbc:mysql://127.0.0.1:24306/shiwushop_marketing_test4_20261105b"
                 + "?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai",
         "spring.data.redis.host=127.0.0.1", "spring.data.redis.port=28379", "spring.data.redis.database=12",
@@ -44,7 +43,7 @@ class ZeroCashMarketingCheckoutTest {
 
     @LocalServerPort int port;
     @Autowired JdbcTemplate jdbc;
-    @MockitoBean(name = "localSimulationGateway") com.shiwushop.payment.service.impl.LocalSimulationGateway gateway;
+    @MockitoBean(name = "localSimulationGateway") com.shiwushop.trade.service.impl.LocalSimulationGateway gateway;
     final ObjectMapper json = new ObjectMapper();
     CommerceFixture fixture;
     HttpAccountClient admin, reviewer;
@@ -130,7 +129,7 @@ class ZeroCashMarketingCheckoutTest {
         var sale = fixture.client.request("POST", "/orders/" + order + "/after-sales",
                 Map.of("type", "REFUND_ONLY", "reason", "零现金退款",
                         "items", List.of(Map.of("orderItemId", item, "quantity", 1))), true,
-                Map.of("Idempotency-Key", UUID.randomUUID().toString()));
+                Map.of("Idempotency-Key", "ZERO_CANCEL:" + UUID.randomUUID()));
         assertEquals(200, sale.statusCode(), sale.body());
         long caseId = json.readTree(sale.body()).path("data").path("id").asLong();
         String salePath = "/merchant/shops/" + fixture.catalog.shop + "/after-sales/" + caseId;
@@ -140,6 +139,8 @@ class ZeroCashMarketingCheckoutTest {
         assertEquals(200, refunded.statusCode(), refunded.body());
         assertEquals(0, count("SELECT COUNT(*) FROM refund_attempts WHERE case_id=?", caseId));
         assertEquals(1, count("SELECT COUNT(*) FROM user_coupons WHERE id=? AND status='AVAILABLE'", coupon));
+        assertEquals("STOPPED", jdbc.queryForObject("SELECT fulfillment_state FROM orders WHERE id=?",
+                String.class, order));
         assertEquals(20, count("SELECT stock FROM skus WHERE id=?", fixture.sku));
     }
 

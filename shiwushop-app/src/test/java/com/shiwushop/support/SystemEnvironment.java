@@ -38,6 +38,14 @@ public final class SystemEnvironment {
         return base;
     }
 
+    public static String peer() {
+        String peer = System.getProperty("system.peer-url");
+        assertNotNull(peer);
+        assertTrue(peer.matches("http://127\\.0\\.0\\.1:[0-9]+"));
+        assertNotEquals(base(), peer);
+        return peer;
+    }
+
     public static JdbcTemplate database() {
         String url = isolatedUrl();
         String username = System.getProperty("system.datasource.username");

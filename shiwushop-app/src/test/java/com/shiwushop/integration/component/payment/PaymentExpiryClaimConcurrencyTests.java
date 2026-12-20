@@ -1,7 +1,7 @@
 package com.shiwushop.integration.component.payment;
 
 import com.shiwushop.payment.service.AlipayGateway;
-import com.shiwushop.payment.service.impl.LocalSimulationGateway;
+import com.shiwushop.trade.service.impl.LocalSimulationGateway;
 import com.shiwushop.trade.service.OrderPaymentService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

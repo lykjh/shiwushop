@@ -55,6 +55,13 @@ logging:
   file:
     name: '$stateYaml/logs/shiwushop.log'
 shop:
+  account:
+    deletion-request-enabled: true
+  marketing:
+    enabled: true
+  member:
+    enabled: true
+    reward-start-at: '2026-01-13T12:00:00'
   privacy:
     key-v1-base64: '$($secrets['SHOP_DOCKER_PRIVACY_KEY'])'
   sms:
@@ -84,11 +91,11 @@ Invoke-RocketAdmin clusterList -n namesrv:9876 | Write-Output
 $effective = Invoke-RocketAdmin getBrokerConfig -n namesrv:9876 -b broker:29911
 $configuration = $effective -join [Environment]::NewLine
 if ($configuration -notmatch '(?m)^timerWheelEnable\s*=\s*true\s*$' -or
-    $configuration -notmatch '(?m)^timerMaxDelaySec\s*=\s*(\d+)\s*$' -or [long]$Matches[1] -lt 86400) {
-    throw 'Broker must enable timerWheelEnable and timerMaxDelaySec >= 86400.'
+    $configuration -notmatch '(?m)^timerMaxDelaySec\s*=\s*(\d+)\s*$' -or [long]$Matches[1] -lt 259200) {
+    throw 'Broker must enable timerWheelEnable and timerMaxDelaySec >= 259200.'
 }
 Invoke-RocketAdmin updateTopic -n namesrv:9876 -b broker:29911 -t shiwushop-shipment-auto-confirm -r 2 -w 2 -a '+message.type=DELAY' | Write-Output
 Invoke-RocketAdmin updateSubGroup -n namesrv:9876 -b broker:29911 -g shiwushop-shipment-auto-confirm -r 15 | Write-Output
-Write-Output 'ROCKET_PREFLIGHT_OK timerWheelEnable=true timerMaxDelaySec>=86400'
+Write-Output 'ROCKET_PREFLIGHT_OK timerWheelEnable=true timerMaxDelaySec>=259200'
 # Machine-readable handoff to LocalShiwushopApplication. This line contains a path, never a secret.
 Write-Output ('SHIWUSHOP_RUNTIME_CONFIG=' + $runtimeFile)

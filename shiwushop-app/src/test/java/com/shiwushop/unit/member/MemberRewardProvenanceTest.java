@@ -29,6 +29,8 @@ class MemberRewardProvenanceTest {
     void refundOfDebtOffsetLotReopensItsOriginalDebt() {
         var mapper = mock(MemberMapper.class);
         var redemption = mock(MemberPointRedemptionMapper.class);
+        var restored = List.of(new MemberPointRedemptionMapper.Allocation(12, 301L, "REVERSE", 1, 400));
+        when(redemption.insertAllocations(100L, restored)).thenReturn(1);
         var settings = mock(MemberSettings.class);
         var accounts = mock(MemberAccountService.class);
         var growth = mock(MemberGrowthLedger.class);
@@ -44,10 +46,10 @@ class MemberRewardProvenanceTest {
         later.setStatus("EXHAUSTED");
         when(settings.enabled()).thenReturn(true);
         when(accounts.initializeAndLock(3L)).thenReturn(account);
-        when(mapper.lot("ORDER_POINTS:55")).thenReturn(later);
+        when(mapper.lockRewardLots(List.of("ORDER_POINTS:55"))).thenReturn(java.util.Map.of("ORDER_POINTS:55", later));
         when(mapper.pointEntryId("REFUND_POINTS:21:55")).thenReturn(null);
         when(redemption.lotDebtOffsets(12L)).thenReturn(List.of(
-                new MemberPointRedemptionMapper.DebtOffset(301L, 12L, 400, 0, 0)));
+                new MemberPointRedemptionMapper.DebtOffset(301L, 12L, 201L, 400, 0, 0)));
         doAnswer(call -> {
             ((MemberPointEntry) call.getArgument(0)).setId(100L);
             return null;
@@ -62,7 +64,7 @@ class MemberRewardProvenanceTest {
         assertEquals(400, account.getPointDebtUnits());
         assertEquals(0, later.getDebtOffsetUnits());
         assertEquals(400, later.getReversedUnits());
-        verify(redemption).allocateLinked(100L, 12L, 301L, "REVERSE", 1, 400);
+        verify(redemption).insertAllocations(100L, restored);
         verify(mapper).allocate(100L, 12L, "REVERSE", 400);
     }
 }

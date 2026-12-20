@@ -12,6 +12,7 @@ import com.shiwushop.product.vo.product.MerchantProductVO;
 import com.shiwushop.product.vo.product.ProductOptionVO;
 import com.shiwushop.product.vo.product.ProductStatusVO;
 import com.shiwushop.product.vo.product.ProductListingVO;
+import com.shiwushop.product.vo.product.PendingProductListingPage;
 import com.shiwushop.product.dto.product.ProductListingDecisionDTO;
 import com.shiwushop.product.dto.product.ProductDisplayAttributesDTO;
 import com.shiwushop.product.vo.product.DisplayAttributeVO;
@@ -50,13 +51,19 @@ public interface ProductService {
     /** 店铺与商品行锁将新建承诺串行化；当前读检查未付订单和营销剩余责任。 */
     ProductStatusVO archive(Long userId, Long productId, Long revision);
 
-    /** 将已归档商品恢复为草稿，递增修订并写入搜索刷新事件。 */
+    /** 将已归档商品恢复为草稿，递增修订。 */
     ProductStatusVO restore(Long userId, Long productId);
 
     /** 提交精确修订号；待审商品不允许编辑，批准前仍保持公开隔离。 */
     ProductListingVO submitListing(Long userId, Long productId, Long revision);
     /** 审批先锁店铺再锁商品和提交行，只能决定该精确修订号。 */
     ProductListingVO decideListing(Long reviewerId, Long productId, ProductListingDecisionDTO decision);
+
+    PendingProductListingPage listPendingListings(int page, int size);
+
+    PendingProductListingPage.Detail pendingListingDetail(Long productId);
+
+    void requirePendingListingImage(Long productId, Long revision, Long mediaId);
 
     /** 展示参数整组替换，仅改变待审资料版本，不触及销售规格、价格或库存。 */
     List<DisplayAttributeVO> replaceDisplayAttributes(Long userId, Long productId, ProductDisplayAttributesDTO request);

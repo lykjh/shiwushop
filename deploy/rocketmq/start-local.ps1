@@ -1,4 +1,4 @@
-﻿param([switch]$MessagingOnly)
+param([switch]$MessagingOnly)
 
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '../..')
@@ -21,8 +21,8 @@ Invoke-RocketAdmin clusterList -n namesrv:9876
 $effective = Invoke-RocketAdmin getBrokerConfig -n namesrv:9876 -b broker:29911
 $configuration = $effective -join [Environment]::NewLine
 if ($configuration -notmatch '(?m)^timerWheelEnable\s*=\s*true\s*$' -or
-    $configuration -notmatch '(?m)^timerMaxDelaySec\s*=\s*(\d+)\s*$' -or [long]$Matches[1] -lt 86400) {
-    throw 'Broker 必须启用 timer 且支持至少24小时；不能启动应用后靠扫描掩盖配置错误'
+    $configuration -notmatch '(?m)^timerMaxDelaySec\s*=\s*(\d+)\s*$' -or [long]$Matches[1] -lt 259200) {
+    throw 'Broker 必须启用 timer 且支持至少3天；不能启动应用后靠扫描掩盖配置错误'
 }
 Invoke-RocketAdmin updateTopic -n namesrv:9876 -b broker:29911 -t shiwushop-shipment-auto-confirm -r 2 -w 2 -a '+message.type=DELAY'
 # 与消费端保持一致：首次失败后最多重投15次。

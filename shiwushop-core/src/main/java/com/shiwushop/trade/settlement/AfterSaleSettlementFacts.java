@@ -2,6 +2,7 @@ package com.shiwushop.trade.settlement;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 /** 结算读取售后终态与退款事实；售后侧提供只读适配。 */
 public interface AfterSaleSettlementFacts {
@@ -18,5 +19,5 @@ public interface AfterSaleSettlementFacts {
     }
 
     /** 读取指定订单的售后状态、退款金额和成功退款事实。 */
-    List<Case> cases(long orderId);
+    Map<Long, List<Case>> casesByOrder(List<Long> orderIds);
 }

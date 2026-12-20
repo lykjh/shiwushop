@@ -3,6 +3,9 @@ package com.shiwushop.common.media.mapper;
 import com.shiwushop.common.media.entity.MediaAsset;
 import org.apache.ibatis.annotations.Param;
 
+import java.util.List;
+import java.util.Set;
+
 /** 保存上传媒体的归属、用途、可用状态和文件存储键。 */
 public interface MediaAssetMapper {
     /** 锁定并读取指定用户拥有的可用媒体。 */
@@ -20,6 +23,6 @@ public interface MediaAssetMapper {
     /** 按 ID 读取状态可用的媒体记录。 */
     MediaAsset selectReady(@Param("mediaId") Long mediaId);
 
-    /** 判断指定文件存储键是否仍有媒体记录。 */
-    boolean existsByStorageKey(@Param("storageKey") String storageKey);
+    /** 以数据库的排序规则核对候选文件名，只返回已确认没有任何引用的原始文件名。 */
+    Set<String> unreferencedKeys(@Param("keys") List<String> keys);
 }

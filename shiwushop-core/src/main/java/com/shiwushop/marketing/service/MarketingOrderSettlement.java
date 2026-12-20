@@ -14,12 +14,24 @@ public interface MarketingOrderSettlement {
     /** 在订单锁之前先锁团/砍价根，再锁参与根；普通订单返回 null。 */
     MarketingOrderSource lockSource(Long orderId);
 
-    /** items 映射 SKU 与已创建的订单明细；discounts 必须来自服务端重新确认的报价。 */
-    void reserve(long order, long shop, long user, LocalDateTime deadline, Long coupon,
-                 Map<Long, Long> items, List<MarketingPricingService.Allocation> discounts, Long participationId);
+    /** 按订单读取已保存的活动参与关系。 */
+    OrderParticipation orderParticipation(long orderId);
 
-    /** paid=true 将预占转支出，false 释放未付资源；已付款后的撤销走 refund。 */
-    void finish(long order, long user, boolean paid);
+    record OrderParticipation(Long groupId, long participationId, Long bargainId) {}
+
+    record Reservation(long order, long shop, long user, LocalDateTime deadline) {}
+
+    /** 活动参与只绑定单个订单明细，不接受普通优惠或用券。 */
+    void reserveActivity(Reservation reservation, long itemId, long participationId);
+
+    /** items 映射 SKU 与已创建的订单明细，discounts 必须来自服务端重新确认的报价。 */
+    void reserveDiscounts(Reservation reservation, Long coupon, Map<Long, Long> items,
+                          List<MarketingPricingService.Allocation> discounts);
+
+    void confirmPaid(long order, long user);
+
+    /** 释放未付款的预占，已付订单撤销走 refund。 */
+    void releaseUnpaid(long order, long user);
 
     /** sale 是已确认退款的售后单 ID，分摊只读取原订单快照。 */
     void refund(long order, long sale);

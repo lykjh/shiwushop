@@ -60,7 +60,7 @@ class MarketingBargainStartServiceTest {
         when(products.findProduct(8L)).thenReturn(product);
         var shop = mock(Shop.class);
         when(shop.getId()).thenReturn(2L);
-        when(shop.isTradingEnabled()).thenReturn(true);
+        when(shop.isTradingEnabled(any())).thenReturn(true);
         when(shops.lockById(2L)).thenReturn(shop);
         var account = mock(MemberAccount.class);
         when(account.getLevelCode()).thenReturn("NORMAL");

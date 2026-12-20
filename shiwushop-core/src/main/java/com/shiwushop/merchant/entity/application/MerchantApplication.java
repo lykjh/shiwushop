@@ -1,6 +1,8 @@
 package com.shiwushop.merchant.entity.application;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -26,12 +28,16 @@ public class MerchantApplication {
     /** 并发更新版本号。 */
     private Long version;
     /** 驳回原因。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String rejectReason;
     /** 申请提交时间。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime submittedAt;
     /** 审核人用户 ID。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long reviewedByUserId;
     /** 审核完成时间。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime reviewedAt;
     /** 记录创建时间。 */
     private LocalDateTime createdAt;

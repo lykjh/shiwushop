@@ -39,7 +39,7 @@ public interface MarketingActivityPublicMapper {
 
     /** 读取公开活动的领券规则及有效期。 */
     @Select("""
-            SELECT face_amount,threshold_amount,issue_limit,per_user_limit,claim_end_at,validity_days,fixed_expire_at,
+            SELECT activity_id,face_amount,threshold_amount,issue_limit,per_user_limit,claim_end_at,validity_days,fixed_expire_at,
               grant_mode,member_level_code FROM marketing_coupon_rules WHERE activity_id=#{id}
             """)
     ActivityCouponRule coupon(Long id);

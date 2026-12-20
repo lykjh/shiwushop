@@ -89,7 +89,7 @@ public class MarketingBargainStartServiceImpl implements MarketingBargainStartSe
             return queries.mineDetail(user, bargainId);
         }
         var now = LocalDateTime.now(businessClock).truncatedTo(ChronoUnit.MILLIS);
-        if (!shop.isTradingEnabled() || !"ACTIVE".equals(sku.getStatus())
+        if (!shop.isTradingEnabled(now.toLocalDate()) || !"ACTIVE".equals(sku.getStatus())
                 || product.getStatus() != ProductStatus.ON_SALE)
             throw conflict("PRODUCT_UNAVAILABLE", "活动商品不可购买");
         if (!"RUNNING".equals(scope.status()) || now.isBefore(scope.startAt()) || !now.isBefore(scope.endAt()))
